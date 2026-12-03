@@ -49,6 +49,13 @@ class EngineOut(BaseModel):
     engine: str = Field(description="引擎唯一标识")
     display_name: str
     supported_formats: list[str] = Field(default_factory=list, description="权重格式：safetensors / gguf")
+    format_notes: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "权重格式的使用限制（格式 → 说明）：表达「声明支持但只覆盖部分情况」的格式，"
+            "如 OVMS 的 gguf 是白名单制。前端在部署向导随选中引擎展示。"
+        ),
+    )
     supported_gpu_archs: list[str] = Field(default_factory=list, description="软件栈：nvidia / cann / cpu")
     supported_categories: list[str] = Field(default_factory=list, description="模型类别：llm / embedding / ...")
     supported_parallel: list[str] = Field(default_factory=list, description="并行：tp / pp / ep")
@@ -131,6 +138,7 @@ async def list_engines(
                     engine=name,
                     display_name=a.display_name or name.capitalize(),
                     supported_formats=list(a.supported_formats),
+                    format_notes=dict(a.format_notes or {}),
                     supported_gpu_archs=list(a.supported_gpu_archs),
                     supported_categories=list(a.supported_categories),
                     supported_parallel=a.supported_parallel_at(image_tag),

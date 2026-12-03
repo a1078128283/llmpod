@@ -93,6 +93,16 @@ class OvmsAdapter(EngineAdapter):
     # Intel 生态的人没有信息量，而 "Ovms"（capitalize 的结果）更是看不懂。
     display_name = "OpenVINO GenAI"
     supported_formats: ClassVar[list[str]] = ["openvino", "gguf"]
+    # supported_formats 里有 gguf，但那条路是白名单制（见 _GGUF_SOURCE_PATTERNS）：
+    # 必须从 Hugging Face 拉（OVMS 的 GGUF frontend 要仓库里的 tokenizer 元数据，裸 .gguf
+    # 没有），且只覆盖 4 个模型族。不写出来，用户会以为任意 GGUF 都能用，选完点部署才被拒。
+    format_notes: ClassVar[dict[str, str]] = {
+        "gguf": (
+            "仅支持白名单模型族（DeepSeek-R1-Distill-Qwen 1.5B/7B、Qwen2.5 1.5B/3B/7B-Instruct、"
+            "Llama-3.1-8B、Llama-3.2 1B/3B），且必须填 Hugging Face 仓库名而不是本地文件；"
+            "其它 GGUF 请先导出 OpenVINO IR，或改用 llama.cpp"
+        ),
+    }
     supported_gpu_archs: ClassVar[list[str]] = ["level_zero"]
     # OVMS 2026.5 起 VLM 走同一条 text_generation 管道（OpenAI chat/completions 收
     # image_url / video），分类上就是 multimodal，声明 LLM 单类别会把 VLM 判成不支持。

@@ -146,6 +146,10 @@ class EngineAdapter(ABC):
     # 需要保留官方大小写的引擎（OVMS）必须显式声明，否则会渲染成 "Ovms"。
     display_name: str = ""
     supported_formats: list[str] = []  # 权重格式：safetensors / gguf / ...
+    # 权重格式的使用限制（格式 → 一句话说明），由前端在部署向导随选中引擎展示。
+    # 用于表达「supported_formats 声明支持、实际只覆盖部分情况」的格式：OVMS 的 gguf 就是
+    # 白名单制，光看 supported_formats 会让用户以为任意 GGUF 都能上，选完点部署才被拒。
+    format_notes: dict[str, str] = {}
     supported_gpu_archs: list[str] = []  # 软件栈：nvidia / cann / cpu
     supported_categories: list[str] = []  # llm / embedding / rerank / image / stt / tts（= Model.model_type）
     supported_operations: list[str] = []  # chat.completions / embeddings / ...

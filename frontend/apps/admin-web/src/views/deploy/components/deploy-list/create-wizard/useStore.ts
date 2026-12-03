@@ -599,6 +599,18 @@ export function useWizardStore() {
     return formatOk && categoryOk
   })
 
+  /**
+   * 当前引擎对所选模型格式的使用限制(能力字典 format_notes 原样透出;无限制为空串)。
+   * 用于「声明支持该格式、实际只覆盖部分情况」的场景——OVMS 的 GGUF 是白名单制,
+   * 只看 supports_model=true 用户无法预知,会选完点部署才被拒。Step1 引擎下方展示。
+   */
+  const engineFormatNote = computed(() => {
+    const engine = engines.value.find((item) => item.engine === effectiveEngine.value)
+    const format = selectedModel.value?.format
+    if (!engine || !format) return ''
+    return engine.format_notes?.[format] ?? ''
+  })
+
   /** 生效引擎是否支持 CPU 部署(能力字典 supported_gpu_archs 含 cpu + 引擎能服务该模型) */
   const engineSupportsCpu = computed(
     () =>
@@ -2190,6 +2202,7 @@ export function useWizardStore() {
     crossNodeModeTip,
     engineSupportsCpu,
     engineServesModel,
+    engineFormatNote,
     selectedModel,
     cpuMode,
     isCpuNodeSelectable,

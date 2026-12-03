@@ -24,6 +24,11 @@ export interface EngineOut {
   display_name: string
   /** 支持的权重格式:safetensors | gguf */
   supported_formats: string[]
+  /**
+   * 权重格式的使用限制(格式 → 说明)。仅当某格式「声明支持但只覆盖部分情况」时非空,
+   * 如 OVMS 的 gguf 是白名单制。部署向导随选中引擎展示,避免用户选完点部署才被拒。
+   */
+  format_notes?: Record<string, string>
   /** 支持的软件栈:nvidia | cann | rocm | level_zero | cpu(架构过滤的事实源) */
   supported_gpu_archs: string[]
   /** 支持的模型类别:llm | embedding | rerank | multimodal | image | stt | tts */

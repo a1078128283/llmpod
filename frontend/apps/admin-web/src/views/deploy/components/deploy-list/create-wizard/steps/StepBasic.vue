@@ -25,6 +25,16 @@ const formApi = useForm<WizardFormValues>({
     FormSelect('推理引擎', 'engine', engineOptions.value, {
       attrs: { clearable: false, loading: store.enginesLoading.value },
     }),
+    // 引擎的权重格式限制(如 OVMS 的 GGUF 白名单):随「引擎 + 模型格式」联动,无限制时隐藏。
+    // 只在用户真会撞上时提示——否则「声明支持 gguf」和「实际只覆盖 4 个族」之间的落差,
+    // 要等点完部署才报错。
+    FormCustom(() => {
+      const note = store.engineFormatNote.value
+      return h('div', { class: 'deploy-format-note', style: note ? '' : 'display:none' }, [
+        h('span', { class: 'deploy-format-note__label' }, '格式限制'),
+        h('span', note),
+      ])
+    }),
     // 镜像版本:随生效引擎联动加载,留空由后端 catalog 按默认版本解析
     FormSelect('镜像版本', 'imageTag', imageVersionOptions.value, {
       attrs: {
@@ -346,6 +356,26 @@ defineExpose({
   border-radius: 0.6rem;
   font-size: 1.2rem;
   background-color: var(--c-fill-4);
+}
+
+/* 引擎权重格式限制提示(同上 FormCustom 渲染,需 :deep 穿透 scoped)。
+ * 左侧警示条 + 标签色,与集群概要这类中性信息区分开。 */
+:deep(.deploy-format-note) {
+  display: flex;
+  gap: 0.8rem;
+  padding: 0.8rem 1.2rem;
+  border-radius: 0.6rem;
+  border-left: 0.3rem solid var(--c-warning-mark);
+  font-size: 1.2rem;
+  line-height: 1.8;
+  color: var(--c-default);
+  background-color: var(--c-fill-4);
+}
+
+:deep(.deploy-format-note__label) {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--c-warning-text);
 }
 
 :deep(.deploy-cluster-summary__row) {
