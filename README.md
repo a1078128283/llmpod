@@ -90,7 +90,7 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 | vLLM | NVIDIA GPU、Ascend NPU | 单机部署；NVIDIA 环境支持多机部署 |
 | SGLang | NVIDIA GPU | 单机及多机部署 |
 | llama.cpp | NVIDIA GPU、CPU | GGUF 模型的单机 GPU 或纯 CPU 推理 |
-| OVMS | Intel Arc GPU（Level Zero） | OpenVINO IR 推理；GGUF 支持 OVMS 官方列出的模型族，单机部署 |
+| OpenVINO GenAI | Intel Arc GPU（Level Zero） | 由 OVMS 承载的 OpenVINO IR 推理；GGUF 支持 OVMS 官方列出的模型族，单机部署 |
 | MindIE | Ascend NPU（310P 系列） | 昇腾官方推理引擎，对话模型的单机部署 |
 
 支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群中分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。Intel Arc 的节点准备、OpenVINO IR 导出与 OVMS 部署见[部署指南](docs/usage/deployment.md#intel-arclevel-zero--ovms)。

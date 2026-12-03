@@ -87,8 +87,11 @@ def _ir_model_path(model_path: str) -> str:
 class OvmsAdapter(EngineAdapter):
     """OVMS 适配器：本地 IR + 白名单 GGUF，Intel GPU 单卡。"""
 
-    # 官方缩写全大写，capitalize() 会渲染成 "Ovms"
-    display_name = "OVMS"
+    # 面向用户的展示名。严格说引擎实现是 OVMS（启动命令 `/ovms/bin/ovms`、参数都是
+    # 它的 CLI），"OpenVINO GenAI" 是它内部承担 LLM/VLM 推理的后端库（启动日志里的
+    # `OpenVINO GenAI backend 2026.5.0`）。UI 上用后者——"OVMS" 这个缩写对不熟悉
+    # Intel 生态的人没有信息量，而 "Ovms"（capitalize 的结果）更是看不懂。
+    display_name = "OpenVINO GenAI"
     supported_formats: ClassVar[list[str]] = ["openvino", "gguf"]
     supported_gpu_archs: ClassVar[list[str]] = ["level_zero"]
     # OVMS 2026.5 起 VLM 走同一条 text_generation 管道（OpenAI chat/completions 收
