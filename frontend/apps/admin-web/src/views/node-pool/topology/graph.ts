@@ -121,6 +121,8 @@ export function buildGraph(data: ClusterGraphData, mode: ViewMode): BuiltGraph {
         ...nodeItem,
         gpus: nodeGpus,
         deployCount: nodeDeploys.length,
+        // WSL2 节点的 GPU 走 /dev/dxg 转发:页面要标明内存是虚拟机配额,不是整机内存
+        isWsl: nodeGpus.some((item) => item.renderNode === '/dev/dxg'),
         deployNames: nodeDeploys.map((deploy) => deploy.name),
         // 承载副本:各部署副本摘要中落点含本节点的份(副本N · 部署名);后端 seq 为 0 基,展示 +1
         replicaRefs: nodeDeploys.flatMap((deploy) =>

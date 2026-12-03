@@ -59,9 +59,11 @@ const rows = computed<[string, string][]>(() => {
         [
           '内存',
           online
-            ? `${nodeItem.memoryUsedGb}/${nodeItem.memoryGb}GB（${Math.round(nodeItem.memoryPercent)}%）`
-            : `--/${nodeItem.memoryGb}GB`,
+            ? `${nodeItem.memoryUsedGb}/${nodeItem.memoryGb}GB（${Math.round(nodeItem.memoryPercent)}%）${nodeItem.isWsl ? ' · WSL 配额' : ''}`
+            : `--/${nodeItem.memoryGb}GB${nodeItem.isWsl ? ' · WSL 配额' : ''}`,
         ],
+        // WSL2 节点:内存来自 WSL 虚拟机,整机物理内存与磁盘在 guest 内不可见
+        ['运行环境', nodeItem.isWsl ? 'WSL2（内存为虚拟机配额，非整机）' : 'Linux'],
         ['GPU', first ? `${first.name} × ${nodeItem.gpus.length}` : '--'],
         ['部署数', `${nodeItem.deployCount} 个`],
         ['GPU 列表', nodeItem.gpus.length ? nodeItem.gpus.map((gpu) => `${gpu.name}#${gpu.id}`).join('、') : '--'],
@@ -71,14 +73,21 @@ const rows = computed<[string, string][]>(() => {
     }
     case 'gpu': {
       const gpu = sel.record as GpuNodeData
+      // Intel 采集器只给显存总量:共享显存的已用/可用没有数据源,Level Zero 也没有利用率,展示 -- 而不是 0
+      const noMetrics = gpu.arch === 'level_zero'
       return [
         ['型号', gpu.name],
         ['架构', gpuArchLabel(gpu.arch) || '--'],
         ['编号', `#${gpu.id}`],
         ['所属节点', gpu.nodeHost],
-        ['显存', `已用 ${gpu.usedVramGb}/${gpu.memory}GB`],
-        ['可用显存', gpu.availVramGb != null ? `${gpu.availVramGb}GB` : '--'],
-        ['利用率', `${gpu.util}%`],
+        [
+          '显存',
+          gpu.sharedMemory
+            ? `共享 ${gpu.memory}GB（与系统内存同池，随节点内存浮动）`
+            : `已用 ${gpu.usedVramGb}/${gpu.memory}GB`,
+        ],
+        ['可用显存', gpu.sharedMemory ? '--' : gpu.availVramGb != null ? `${gpu.availVramGb}GB` : '--'],
+        ['利用率', noMetrics ? '--' : `${gpu.util}%`],
         ['状态', GPU_STATUS_MAP[gpu.status]?.label ?? gpu.status],
       ]
     }

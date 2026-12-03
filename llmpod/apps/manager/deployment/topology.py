@@ -215,6 +215,10 @@ async def build_cluster_topology(db: AsyncSession, cluster_id: int, *, with_repl
     for g in gpus_orm:
         used, util = realtime.get(g.uuid, (0.0, 0.0))
         available = max(0.0, (g.total_vram_gb or 0.0) - used)
+        # spec 是架构专属扩展槽：核显在 soc_model 里带 igpu=1，WSL2 的 render_node 是 /dev/dxg。
+        # 两者只用于前端展示口径（共享显存 / WSL 标记），不参与显存池计算。
+        spec = g.spec or {}
+        soc_model = str(spec.get("soc_model") or "")
         gpu_summaries.append(
             GpuSummary(
                 id=g.id,
@@ -228,6 +232,8 @@ async def build_cluster_topology(db: AsyncSession, cluster_id: int, *, with_repl
                 available_vram_gb=round(available, 2),
                 util=round(util, 1),
                 status=g.status,
+                shared_memory="igpu=1" in soc_model,
+                render_node=str(spec.get("render_node") or ""),
             )
         )
 

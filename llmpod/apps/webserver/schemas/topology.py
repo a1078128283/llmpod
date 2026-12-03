@@ -48,6 +48,11 @@ class GpuSummary(BaseModel):
     available_vram_gb: float
     util: float = Field(0.0, description="实时利用率 0-100")
     status: str = Field(description="online | stale | offline")
+    shared_memory: bool = Field(
+        False,
+        description="共享显存（核显）：显存与系统内存同池，已用/利用率没有独立数据源，前端按「共享」展示",
+    )
+    render_node: str = Field("", description="渲染节点：WSL2 为 /dev/dxg，原生 Linux 为 /dev/dri/renderD*")
 
 
 class ReplicaSummary(BaseModel):

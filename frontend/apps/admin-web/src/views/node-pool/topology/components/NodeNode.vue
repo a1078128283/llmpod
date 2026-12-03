@@ -19,7 +19,11 @@ const statusLabel = computed(
 const online = computed(() => nodeItem.value.status === 'online')
 const cpuPercent = computed(() => Math.round(nodeItem.value.cpuPercent))
 const memoryPercent = computed(() => Math.round(nodeItem.value.memoryPercent))
-const memoryTip = computed(() => `已用 ${nodeItem.value.memoryUsedGb}/${nodeItem.value.memoryGb}GB`)
+const memoryTip = computed(() => {
+  const base = `已用 ${nodeItem.value.memoryUsedGb}/${nodeItem.value.memoryGb}GB`
+  // WSL2 节点:psutil 读到的只是 WSL 虚拟机内存,不是整机物理内存,必须标出来
+  return nodeItem.value.isWsl ? `${base}；WSL 虚拟机配额，不是整机内存` : base
+})
 </script>
 
 <template>
@@ -52,7 +56,7 @@ const memoryTip = computed(() => `已用 ${nodeItem.value.memoryUsedGb}/${nodeIt
       </div>
       <div>
         <div class="flex justify-between" :title="online ? memoryTip : undefined">
-          <span class="text-secondary">内存</span><span>{{ online ? `${memoryPercent}%` : '—' }}</span>
+          <span class="text-secondary">{{ nodeItem.isWsl ? '内存（WSL）' : '内存' }}</span><span>{{ online ? `${memoryPercent}%` : '—' }}</span>
         </div>
         <div v-if="online" class="h-[.6rem] rounded-full bg-fill-4 mt-[.3rem] overflow-hidden">
           <div class="h-full rounded-full bg-primary" :style="{ width: `${memoryPercent}%` }" />

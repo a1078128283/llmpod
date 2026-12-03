@@ -48,6 +48,10 @@ export interface TopologyGpu {
   available_vram_gb: number | null
   /** 利用率百分比 0-100(可空) */
   util: number | null
+  /** 共享显存(核显):显存与系统内存同池,已用/利用率无独立数据源 */
+  shared_memory?: boolean
+  /** 渲染节点:WSL2 为 /dev/dxg,原生 Linux 为 /dev/dri/renderD* */
+  render_node?: string
   status: GpuStatus
 }
 

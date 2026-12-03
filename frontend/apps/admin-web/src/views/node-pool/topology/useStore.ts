@@ -51,6 +51,10 @@ export interface FlowGpu {
   availVramGb: number | null
   /** 利用率百分比 0-100 */
   util: number
+  /** 共享显存(核显):显存与系统内存同池,已用/利用率没有独立数据源 */
+  sharedMemory: boolean
+  /** 渲染节点:WSL2 为 /dev/dxg,原生 Linux 为 /dev/dri/renderD* */
+  renderNode: string
   status: GpuStatus
 }
 
@@ -105,6 +109,8 @@ export type ClusterNodeData = FlowCluster & { nodeCount: number; gpuTotal: numbe
 export type NodeNodeData = FlowNode & {
   gpus: FlowGpu[]
   deployCount: number
+  /** 是否 WSL2 节点(任一 GPU 走 /dev/dxg 转发):内存是 WSL 虚拟机配额,不是整机内存 */
+  isWsl: boolean
   /** 关联部署名列表(详情面板展示) */
   deployNames: string[]
   /** 承载副本引用(r{seq} · 部署名;由部署副本摘要按落点节点反查) */
@@ -205,6 +211,8 @@ function adaptTopology(raw: ClusterTopology): ClusterGraphData {
       usedVramGb: item.used_vram_gb,
       availVramGb: item.available_vram_gb,
       util: Math.round(item.util ?? 0),
+      sharedMemory: Boolean(item.shared_memory),
+      renderNode: item.render_node ?? '',
       status: item.status,
     })),
     deploys,
