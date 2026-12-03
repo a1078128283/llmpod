@@ -7,6 +7,9 @@ import {
   formatDateTime,
   formatPercent,
   formatGbPair,
+  isSharedGpu,
+  isWslNode,
+  lacksLiveGpuMetrics,
   type ComputeNode,
   type NodeData,
 } from './useStore'
@@ -52,11 +55,21 @@ const cpuText = computed(() => {
 /** 实时资源使用(runtime 来自心跳缓冲;离线节点为 null,各字段渲染 —,不当 0 用) */
 const runtime = computed(() => detail.value?.runtime ?? null)
 
+/** 节点 GPU 列表(列表页已聚合,用于判定 WSL / 共享显存 / 有无实时指标数据源) */
+const nodeGpus = computed(() => props.node?.gpus ?? [])
+/** WSL2 节点:内存只是虚拟机配额,不是整机物理内存 */
+const isWsl = computed(() => isWslNode(nodeGpus.value))
+/** Intel(Level Zero)采集器没有利用率/已用显存数据源 */
+const noGpuMetrics = computed(() => lacksLiveGpuMetrics(nodeGpus.value))
+/** 首卡是否为共享显存(核显) */
+const sharedVram = computed(() => (nodeGpus.value[0] ? isSharedGpu(nodeGpus.value[0]) : false))
+
 /** 内存用量文案:已用/总量(使用率);总量取节点静态字段 memory_gb */
 const memoryUsageText = computed(() => {
   const rt = runtime.value
   if (!rt || !detail.value) return '—'
-  return `${formatGbPair(rt.memory_used_gb, detail.value.memory_gb)}（${formatPercent(rt.memory_percent)}）`
+  const base = `${formatGbPair(rt.memory_used_gb, detail.value.memory_gb)}（${formatPercent(rt.memory_percent)}）`
+  return isWsl.value ? `${base} · WSL 虚拟机配额` : base
 })
 
 /** 磁盘用量文案:已用/总量(使用率) */
@@ -66,10 +79,11 @@ const diskUsageText = computed(() => {
   return `${formatGbPair(rt.disk_used_gb, rt.disk_total_gb)}（${formatPercent(rt.disk_percent)}）`
 })
 
-/** 显存用量文案:已用/总量(逐卡求和);无 GPU 显示 — */
+/** 显存用量文案:独显为 已用/总量(逐卡求和);核显是共享显存,只给总量;无 GPU 显示 — */
 const vramUsageText = computed(() => {
   const rt = runtime.value
   if (!rt || !rt.gpu_count) return '—'
+  if (sharedVram.value) return `共享 ${rt.total_vram_gb} GB（与系统内存同池，随节点内存浮动）`
   return formatGbPair(rt.used_vram_gb, rt.total_vram_gb)
 })
 
@@ -265,7 +279,10 @@ async function onRemove() {
                 {{ cpuText }}
               </n-descriptions-item>
               <n-descriptions-item label="内存">
-                {{ detail.memory_gb != null ? `${detail.memory_gb} GB` : '—' }}
+                {{ detail.memory_gb != null ? `${detail.memory_gb} GB` : '—' }}{{ isWsl ? '（WSL 虚拟机配额）' : '' }}
+              </n-descriptions-item>
+              <n-descriptions-item label="运行环境">
+                {{ isWsl ? 'WSL2（内存为虚拟机配额，非整机物理内存）' : 'Linux' }}
               </n-descriptions-item>
               <n-descriptions-item label="最近心跳">
                 {{ formatDateTime(detail.last_heartbeat_at) }}
@@ -301,7 +318,7 @@ async function onRemove() {
                 {{ runtime ? runtime.gpu_count : '—' }}
               </n-descriptions-item>
               <n-descriptions-item label="GPU 利用率">
-                {{ runtime && runtime.gpu_count ? formatPercent(runtime.gpu_utilization) : '—' }}
+                {{ runtime && runtime.gpu_count && !noGpuMetrics ? formatPercent(runtime.gpu_utilization) : '—' }}
               </n-descriptions-item>
               <n-descriptions-item label="显存">
                 {{ vramUsageText }}

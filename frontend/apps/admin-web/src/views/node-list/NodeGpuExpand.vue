@@ -5,6 +5,7 @@ import {
   formatGbPair,
   formatPercent,
   gpuStatusMap,
+  isSharedGpu,
   progressColor,
   type GpuData,
   type GpuRuntime,
@@ -86,9 +87,16 @@ function vramPercent(rt: GpuRuntime, total: number): number {
       </span>
       <!-- 规格:架构 / 驱动 / UUID,同列纵向对齐、超长截断 -->
       <span class="truncate" :title="g.arch">{{ g.arch }}</span>
-      <!-- 显存:有实时数据展示 已用/总量 + 占用进度条(与主表格用量列结构一致),离线回退静态总量 -->
+      <!-- 显存:核显是共享显存(与系统内存同池),没有独立已用统计,只给总量;独显有实时数据才画 已用/总量 -->
       <span
-        v-if="g.runtime"
+        v-if="isSharedGpu(g)"
+        class="flex flex-col gap-[.3rem] whitespace-nowrap"
+        title="核显共享显存：与系统内存同池，没有独立的已用统计"
+      >
+        <span class="tabular-nums truncate">共享 {{ g.total_vram_gb }}GB</span>
+      </span>
+      <span
+        v-else-if="g.runtime"
         class="flex flex-col gap-[.3rem] whitespace-nowrap"
         :title="`已用 ${formatGbPair(g.runtime.used_vram_gb, g.total_vram_gb)}`"
       >
@@ -104,7 +112,13 @@ function vramPercent(rt: GpuRuntime, total: number): number {
       <span v-else class="tabular-nums whitespace-nowrap">{{ g.total_vram_gb }}GB</span>
       <!-- 利用率:核心利用率 + 迷你进度条,文字在上/条在下与主表格用量列结构一致,悬浮交代显存利用率/温度;离线渲染 — -->
       <span
-        v-if="g.runtime"
+        v-if="g.arch === 'level_zero'"
+        class="text-secondary"
+        title="Intel Level Zero 采集器无利用率数据源，恒 0 不是真实值"
+        >—</span
+      >
+      <span
+        v-else-if="g.runtime"
         class="flex flex-col gap-[.3rem] whitespace-nowrap"
         :title="utilTip(g.runtime)"
       >

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NTag } from 'naive-ui'
-import { useStore, gpuStatusMap, gpuSummary, type ComputeNode, type GpuData } from './useStore'
+import { useStore, gpuStatusMap, gpuSummary, isSharedGpu, type ComputeNode, type GpuData } from './useStore'
 
 const props = defineProps<{
   show: boolean
@@ -108,7 +108,7 @@ const driverRunning = computed(() => gpus.value[0]?.status === 'online')
                     {{ g.arch }}
                   </n-descriptions-item>
                   <n-descriptions-item label="显存">
-                    {{ g.total_vram_gb }}GB
+                    {{ g.total_vram_gb }}GB{{ isSharedGpu(g) ? '（共享）' : '' }}
                   </n-descriptions-item>
                   <n-descriptions-item label="驱动版本">
                     {{ g.driver_version ?? '未安装' }}

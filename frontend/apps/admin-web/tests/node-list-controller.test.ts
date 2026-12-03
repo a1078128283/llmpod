@@ -305,4 +305,22 @@ describe('node-list useController 表格列', () => {
     expect(controller.activeNode.value).toMatchObject({ id: 'n1' })
     expect(controller.detailDrawerShow.value).toBe(true)
   })
+
+  it('主机名列:WSL2 节点追加 WSL 标记,内存是虚拟机配额', () => {
+    mountController()
+    const hostname = tableOptions().columns.find(
+      (col) => (col as unknown as Record<string, unknown>).key === 'hostname',
+    ) as unknown as { render: (row: ComputeNode) => VNode }
+    const row = {
+      id: 'n2',
+      hostname: 'arc-b390',
+      gpus: [{ name: 'Intel Arc B390', arch: 'level_zero', spec: { render_node: '/dev/dxg' } }],
+    } as unknown as ComputeNode
+
+    const vnode = hostname.render(row)
+    expect(vnode.type).toBe('div')
+    const children = vnode.children as VNode[]
+    expect(children).toHaveLength(2)
+    expect((children[1]!.children as { default: () => string }).default()).toBe('WSL')
+  })
 })

@@ -92,20 +92,42 @@ export function progressColor(percent: number): string {
 export interface GpuSummary {
   /** 型号 × 数量,如 A100 × 4 */
   label: string
-  /** 单卡显存,如 80GB */
+  /** 单卡显存,如 80GB;核显为「共享」,与系统内存同池 */
   vram: string
   /** 驱动版本,未安装显示"未安装" */
   driver: string
+  /** 是否共享显存(核显):显存没有独立的已用统计 */
+  shared: boolean
+}
+
+/**
+ * 核显判定:Intel 采集器把 `igpu=1` 写在 soc_model 里,这类卡的「显存」是系统内存的一部分,
+ * 没有独立的已用/可用统计,页面上不能当独显那样展示 已用/总量。
+ */
+export function isSharedGpu(gpu: GpuData): boolean {
+  return gpu.spec?.soc_model?.includes('igpu=1') ?? false
+}
+
+/** WSL2 节点:GPU 走 /dev/dxg 转发,节点只能看到 WSL 虚拟机内存,不是整机物理内存 */
+export function isWslNode(gpus: GpuData[] | undefined): boolean {
+  return (gpus ?? []).some((gpu) => gpu.spec?.render_node === '/dev/dxg')
+}
+
+/** 是否缺少实时指标数据源:Intel(Level Zero)采集器只给显存总量,利用率/温度恒 0,不能当真实值 */
+export function lacksLiveGpuMetrics(gpus: GpuData[] | undefined): boolean {
+  return (gpus ?? []).some((gpu) => gpu.arch === 'level_zero')
 }
 
 /** 由节点 GPU 列表推导汇总信息(同型号取首卡) */
 export function gpuSummary(gpus: GpuData[]): GpuSummary {
   const first = gpus[0]
-  if (!first) return { label: '—', vram: '—', driver: '—' }
+  if (!first) return { label: '—', vram: '—', driver: '—', shared: false }
+  const shared = isSharedGpu(first)
   return {
     label: `${first.name} × ${gpus.length}`,
-    vram: `${first.total_vram_gb}GB`,
+    vram: shared ? `${first.total_vram_gb}GB（共享）` : `${first.total_vram_gb}GB`,
     driver: first.driver_version ?? '未安装',
+    shared,
   }
 }
 

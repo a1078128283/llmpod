@@ -59,6 +59,12 @@ export interface GpuData {
   total_vram_gb: number
   /** 驱动版本（可空） */
   driver_version: string | null
+  /** 架构专属扩展槽；Intel 卡含 soc_model（核显 igpu=1）与 render_node（WSL2 为 /dev/dxg） */
+  spec?: {
+    soc_model?: string
+    render_node?: string
+    [key: string]: unknown
+  }
   status: GpuStatus
   created_at: string
   updated_at: string

@@ -2,6 +2,8 @@
 import {
   nodeStatusMap,
   gpuSummary,
+  isWslNode,
+  lacksLiveGpuMetrics,
   formatPercent,
   formatGbPair,
   progressColor,
@@ -26,6 +28,12 @@ const summary = computed(() => gpuSummary(props.node.gpus))
 
 /** 离线节点 runtime 为 null,各字段渲染 —,不把 0 当真实值 */
 const runtime = computed(() => props.node.runtime)
+
+/** WSL2 节点:内存只是虚拟机配额,不是整机物理内存 */
+const isWsl = computed(() => isWslNode(props.node.gpus))
+
+/** Intel(Level Zero)采集器无利用率/已用显存数据源,GPU 负载不能显示 0% */
+const noGpuMetrics = computed(() => lacksLiveGpuMetrics(props.node.gpus))
 
 /** CPU 宽度百分比 */
 const cpuWidth = computed(() => {
@@ -154,11 +162,13 @@ function onActionSelect(key: string) {
       <div
         class="flex flex-col gap-[.4rem]"
         :title="
-          runtime ? `已用 ${formatGbPair(runtime.memory_used_gb, node.memory_gb)}` : undefined
+          runtime
+            ? `已用 ${formatGbPair(runtime.memory_used_gb, node.memory_gb)}${isWsl ? ' · WSL 虚拟机配额，非整机内存' : ''}`
+            : undefined
         "
       >
         <div class="flex items-center justify-between">
-          <span class="text-base text-secondary">内存</span>
+          <span class="text-base text-secondary">{{ isWsl ? '内存（WSL）' : '内存' }}</span>
           <span class="text-base" :class="runtime ? '' : 'text-secondary'">{{
             runtime ? formatPercent(runtime.memory_percent) : '—'
           }}</span>
@@ -194,12 +204,14 @@ function onActionSelect(key: string) {
         </div>
       </div>
 
-      <!-- GPU 负载(无 GPU 时禁用) -->
+      <!-- GPU 负载(无 GPU 或采集器无指标数据源时显示 —) -->
       <div
         class="flex flex-col gap-[.4rem]"
         :title="
           runtime && runtime.gpu_count
-            ? `显存 ${formatGbPair(runtime.used_vram_gb, runtime.total_vram_gb)}`
+            ? noGpuMetrics
+              ? 'Intel Level Zero 采集器无利用率与已用显存数据源，故显示 —'
+              : `显存 ${formatGbPair(runtime.used_vram_gb, runtime.total_vram_gb)}`
             : undefined
         "
       >
@@ -207,13 +219,13 @@ function onActionSelect(key: string) {
           <span class="text-base text-secondary">GPU</span>
           <span
             class="text-base"
-            :class="runtime && runtime.gpu_count ? '' : 'text-secondary'"
-            >{{ runtime && runtime.gpu_count ? formatPercent(runtime.gpu_utilization) : '—' }}</span
+            :class="runtime && runtime.gpu_count && !noGpuMetrics ? '' : 'text-secondary'"
+            >{{ runtime && runtime.gpu_count && !noGpuMetrics ? formatPercent(runtime.gpu_utilization) : '—' }}</span
           >
         </div>
         <div class="h-[.6rem] rounded-full bg-fill-4 overflow-hidden">
           <div
-            v-if="runtime && runtime.gpu_count"
+            v-if="runtime && runtime.gpu_count && !noGpuMetrics"
             class="h-full rounded-full"
             :class="gpuColor"
             :style="{ width: `${gpuWidth}%` }"

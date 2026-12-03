@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { gpuStatusMap, type ComputeNode } from './useStore'
+import { gpuStatusMap, isSharedGpu, type ComputeNode } from './useStore'
 
 const props = defineProps<{
   node: ComputeNode | null
@@ -39,7 +39,7 @@ const gpus = computed(() => props.node?.gpus ?? [])
       </div>
       <div class="info-row">
         <span class="info-row__label">显存</span>
-        <span>{{ g.total_vram_gb }}GB</span>
+        <span>{{ g.total_vram_gb }}GB{{ isSharedGpu(g) ? '（共享）' : '' }}</span>
       </div>
       <div class="info-row">
         <span class="info-row__label">驱动版本</span>

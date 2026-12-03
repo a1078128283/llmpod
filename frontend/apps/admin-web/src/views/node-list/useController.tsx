@@ -13,6 +13,8 @@ import {
   nodeStatusMap,
   nodeVersionStatusMap,
   gpuSummary,
+  isWslNode,
+  lacksLiveGpuMetrics,
   formatPercent,
   formatGbPair,
   progressColor,
@@ -160,7 +162,7 @@ export function useController() {
     tip?: string,
     disabled = false,
   ) {
-    if (!runtime || disabled) return h('span', { class: 'text-secondary' }, '—')
+    if (!runtime || disabled) return h('span', { class: 'text-secondary', title: tip }, '—')
     const width = Math.min(100, Math.max(0, Math.round(percent)))
     const colorClass = progressColor(percent)
     return h('div', { class: 'flex flex-col gap-[.3rem] py-[.3rem]', title: tip }, [
@@ -188,12 +190,19 @@ export function useController() {
         key: 'hostname',
         minWidth: 140,
         hideable: false,
-        render: (row) =>
-          h(
+        render: (row) => {
+          const name = h(
             'span',
             { class: 'text-primary cursor-pointer hover:opacity-[0.9]', onClick: () => openDetailDrawer(row) },
             row.hostname,
-          ),
+          )
+          // WSL2 节点:节点内只能看到 WSL 虚拟机内存,内存列与整机不一致,显式标注避免误读
+          if (!isWslNode(row.gpus)) return name
+          return h('div', { class: 'flex items-center gap-[.4rem]', title: 'WSL2 节点：内存为虚拟机配额' }, [
+            name,
+            h(NTag, { type: 'info', size: 'small', bordered: false }, { default: () => 'WSL' }),
+          ])
+        },
       },
       { title: 'IP', key: 'ip', width: 130 },
       {
@@ -287,12 +296,14 @@ export function useController() {
         title: '内存',
         key: 'memory_percent',
         width: 120,
-        render: (row) =>
-          renderUsage(
-            row.runtime,
-            row.runtime?.memory_percent ?? 0,
-            row.runtime ? `已用 ${formatGbPair(row.runtime.memory_used_gb, row.memory_gb)}` : undefined,
-          ),
+        render: (row) => {
+          // WSL2 节点的总量来自虚拟机,悬浮说明是配额而不是整机内存
+          const wsl = isWslNode(row.gpus)
+          const tip = row.runtime
+            ? `已用 ${formatGbPair(row.runtime.memory_used_gb, row.memory_gb)}${wsl ? ' · WSL 虚拟机配额，非整机内存' : ''}`
+            : undefined
+          return renderUsage(row.runtime, row.runtime?.memory_percent ?? 0, tip)
+        },
       },
       {
         title: '磁盘',
@@ -309,13 +320,21 @@ export function useController() {
         title: 'GPU 负载',
         key: 'gpu_utilization',
         width: 120,
-        render: (row) =>
-          renderUsage(
+        render: (row) => {
+          // Intel(Level Zero)采集器没有利用率/已用显存数据源,恒 0 不能当真实值渲染
+          const noMetrics = lacksLiveGpuMetrics(row.gpus)
+          const tip = row.runtime
+            ? noMetrics
+              ? 'Intel Level Zero 采集器无利用率与已用显存数据源，故显示 —'
+              : `显存 ${formatGbPair(row.runtime.used_vram_gb, row.runtime.total_vram_gb)}`
+            : undefined
+          return renderUsage(
             row.runtime,
             row.runtime?.gpu_utilization ?? 0,
-            row.runtime ? `显存 ${formatGbPair(row.runtime.used_vram_gb, row.runtime.total_vram_gb)}` : undefined,
-            !row.runtime?.gpu_count,
-          ),
+            tip,
+            !row.runtime?.gpu_count || noMetrics,
+          )
+        },
       },
       useOperate<ComputeNode>(selectActions, { width: 110 }),
     ],

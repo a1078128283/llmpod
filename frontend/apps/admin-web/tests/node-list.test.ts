@@ -17,6 +17,8 @@ import {
   formatPercent,
   gpuStatusMap,
   gpuSummary,
+  isWslNode,
+  lacksLiveGpuMetrics,
   nodeStatusMap,
   progressColor,
   useStore,
@@ -236,15 +238,45 @@ describe('node-list useStore', () => {
   })
 
   it('gpuSummary:空列表回退 —,同型号取首卡聚合', () => {
-    expect(gpuSummary([])).toEqual({ label: '—', vram: '—', driver: '—' })
+    expect(gpuSummary([])).toEqual({ label: '—', vram: '—', driver: '—', shared: false })
     const summary = gpuSummary([
       { name: 'A100', total_vram_gb: 80, driver_version: '570' },
       { name: 'A100', total_vram_gb: 80, driver_version: '570' },
     ] as Parameters<typeof gpuSummary>[0])
-    expect(summary).toEqual({ label: 'A100 × 2', vram: '80GB', driver: '570' })
+    expect(summary).toEqual({ label: 'A100 × 2', vram: '80GB', driver: '570', shared: false })
 
     const noDriver = gpuSummary([{ name: 'L4', total_vram_gb: 24, driver_version: null }] as Parameters<typeof gpuSummary>[0])
     expect(noDriver.driver).toBe('未安装')
+  })
+
+  it('gpuSummary:核显按共享显存展示,不冒充独立显存', () => {
+    const summary = gpuSummary([
+      {
+        name: 'Intel Arc B390',
+        arch: 'level_zero',
+        total_vram_gb: 25.36,
+        driver_version: '25.18.33578',
+        spec: { soc_model: 'Xe3|xmx=1|sg8=0|b2d=1|tpe=10|eus=96|igpu=1', render_node: '/dev/dxg' },
+      },
+    ] as Parameters<typeof gpuSummary>[0])
+    expect(summary.shared).toBe(true)
+    expect(summary.vram).toBe('25.36GB（共享）')
+  })
+
+  it('isWslNode/lacksLiveGpuMetrics:按 render_node 与 arch 判定', () => {
+    const wslIntel = [
+      { name: 'Intel Arc B390', arch: 'level_zero', spec: { render_node: '/dev/dxg' } },
+    ] as unknown as Parameters<typeof isWslNode>[0]
+    const nativeNvidia = [
+      { name: 'RTX 4090', arch: 'nvidia', spec: {} },
+    ] as unknown as Parameters<typeof isWslNode>[0]
+
+    expect(isWslNode(wslIntel)).toBe(true)
+    expect(isWslNode(nativeNvidia)).toBe(false)
+    expect(isWslNode(undefined)).toBe(false)
+    // Intel 采集器没有利用率/已用显存数据源;NVIDIA 有 nvidia-smi
+    expect(lacksLiveGpuMetrics(wslIntel)).toBe(true)
+    expect(lacksLiveGpuMetrics(nativeNvidia)).toBe(false)
   })
 
   it('formatPercent/formatGbPair:百分比取整、GB 用量对与空值回退', () => {
