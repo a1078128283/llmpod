@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmpod.apps.manager.deployment import image_catalog, parallel, resource
 from llmpod.apps.manager.deployment.assess import assess_per_gpu, check_protected_overlap
+from llmpod.apps.manager.deployment.capacity import usable_vram_gb
 from llmpod.apps.manager.deployment.command import validate_command_for_topology
 from llmpod.apps.manager.deployment.engine import get_adapter, registered_engines
 from llmpod.apps.manager.deployment.engine.base import trust_remote_code_arg
@@ -416,8 +417,8 @@ async def _pick_cluster(db: AsyncSession, c: InspectState) -> None:
                     uuid=g.uuid,
                     node_id=g.node_id,
                     arch=g.arch or "",
-                    total_vram_gb=g.total_vram_gb or 0.0,
-                    available_vram_gb=max(0.0, (g.total_vram_gb or 0.0) - used),
+                    total_vram_gb=usable_vram_gb(g),
+                    available_vram_gb=max(0.0, usable_vram_gb(g) - used),
                     cpu_arch=node_cpu_archs.get(g.node_id, ""),
                 )
             )
@@ -576,8 +577,10 @@ async def _load_gpu_pool(db: AsyncSession, c: InspectState) -> None:
                 # 读出，灰化判据据此在选卡阶段就拦住缺设备的卡——此前要等用户点创建、
                 # 编排器走到容器阶段才报错。
                 render_node=(g.spec or {}).get("render_node"),
-                total_vram_gb=g.total_vram_gb or 0.0,
-                available_vram_gb=round(max(0.0, (g.total_vram_gb or 0.0) - used), 2),
+                total_vram_gb=usable_vram_gb(g),
+                # 容量口径由 usable_vram_gb 统一：核显是 min(共享堆, 节点内存×利用率)，
+                # 不是 L0 报的共享堆总数（否则预检会放行必然 OOM 的模型）
+                available_vram_gb=round(max(0.0, usable_vram_gb(g) - used), 2),
                 # 心跳原始已用（None = 未上报）：部署形态求解叠物理闸用（见
                 # resource.lane_candidates）；available_vram_gb 是它的派生展示值
                 used_vram_gb=c.realtime.get(g.uuid),

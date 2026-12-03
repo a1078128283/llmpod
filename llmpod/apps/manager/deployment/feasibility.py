@@ -45,6 +45,7 @@ from llmpod.config.constants import ClusterStatus, GpuStatus, NodeStatus
 from llmpod.config.enums import ModelType
 
 from llmpod.apps.manager.deployment import resource
+from llmpod.apps.manager.deployment.capacity import usable_vram_gb
 from llmpod.apps.manager.deployment.resource import MemoryEstimate
 from llmpod.apps.manager.deployment.resource_ledger import DEFAULT_GPU_MEMORY_UTILIZATION as VRAM_UTILIZATION
 from llmpod.models.cluster import Cluster
@@ -513,7 +514,7 @@ async def _collect_gpu_resources(
                 cluster_id=cid,
                 cluster_name=cluster_name or "",
                 arch=g.arch or "",
-                total_vram_gb=g.total_vram_gb or 0.0,
+                total_vram_gb=usable_vram_gb(g),
                 name=g.name or "",
                 used_vram_gb=used_by_uuid.get(g.uuid),
             )
@@ -575,7 +576,7 @@ async def collect_node_resources(
             if used is None:
                 realtime_vram = False
                 used = 0.0
-            card_avail = max(0.0, (g.total_vram_gb or 0.0) - used)
+            card_avail = max(0.0, usable_vram_gb(g) - used)
             avail_vram += card_avail
             max_card_vram = max(max_card_vram, card_avail)
 

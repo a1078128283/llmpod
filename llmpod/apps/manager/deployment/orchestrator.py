@@ -51,6 +51,7 @@ from llmpod.apps.manager.deployment.scheduler.gpu import (
     resolve_node_scoped_arch,
     physical_fits,
     plan_cpu_placement,
+    usable_vram_gb,
 )
 from llmpod.apps.manager.deployment.resource_ledger import DEFAULT_GPU_MEMORY_UTILIZATION, ResourceLedger
 from llmpod.apps.manager.deployment.constants import (
@@ -703,7 +704,7 @@ class DeploymentOrchestrator:
             card = pool_by_uuid[uuid]
             others_declared = sum(o.declared_gb for o in entries)
             reserve_gb = card_reserve(card, util)
-            if reserve_gb + others_declared > card.total_vram_gb * DEFAULT_GPU_MEMORY_UTILIZATION + 1e-6:
+            if reserve_gb + others_declared > usable_vram_gb(card) * DEFAULT_GPU_MEMORY_UTILIZATION + 1e-6:
                 colocation_fits = False
                 break
         if others_by_uuid and not force and not colocation_fits:
@@ -737,16 +738,17 @@ class DeploymentOrchestrator:
                         used = getattr(g, "used_vram_gb", None) or 0.0
                         raise Conflict(
                             f"原卡 {uuid} 实时可用显存不足（需 {reserve_gb:.1f}GB，"
-                            f"心跳实况 {g.total_vram_gb - used:.1f}GB；可能是平台外进程占用）"
+                            f"心跳实况 {usable_vram_gb(g) - used:.1f}GB；可能是平台外进程占用）"
                         )
                 if force:
                     await self.ledger.force_reserve(deployment_id, uuid, reserve_gb)
                 else:
-                    ok = await self.ledger.reserve(deployment_id, uuid, reserve_gb, g.total_vram_gb)
+                    capacity_gb = usable_vram_gb(g)
+                    ok = await self.ledger.reserve(deployment_id, uuid, reserve_gb, capacity_gb)
                     if not ok:
                         raise Conflict(
                             f"原卡 {uuid} 显存不足（需 {reserve_gb:.1f}GB，"
-                            f"可用 {self.ledger.get_available(uuid, g.total_vram_gb):.1f}GB）"
+                            f"可用 {self.ledger.get_available(uuid, capacity_gb):.1f}GB）"
                         )
                 allocated[uuid] = reserve_gb
             assignments.append(

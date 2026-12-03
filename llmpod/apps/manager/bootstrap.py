@@ -169,7 +169,7 @@ def setup_callbacks(channel: RpcChannel, hub: NodeHub, lifespan):
         # 节点仍 online 并发 $register_ack，GPU 可在下次心跳/重连重试；避免「Node 已入库但 ack 永不发」的幽灵节点。
         try:
             async with get_db_context() as db:
-                await sync_gpus(node_id, info.gpus, db)
+                await sync_gpus(node_id, info.gpus, db, info.memory_gb)
         except Exception as e:
             log.error("sync_gpus failed for node %s (non-fatal; ack still sent): %s", node_id, e)
 

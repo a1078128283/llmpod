@@ -28,6 +28,9 @@ class _FakeSession:
     async def execute(self, stmt):
         return _FakeResult(self._rows)
 
+    async def scalar(self, stmt):
+        return None  # 节点内存查不到 → 核显不落 usable_vram_gb（读侧回落 total）
+
     def add(self, obj):
         self.added.append(obj)
 
@@ -342,3 +345,51 @@ async def test_sync_gpus_retires_card_that_stopped_reporting():
     await sync_gpus("node-x", [GpuInfo(uuid="card-kept", index=0, name="AMD", vendor="amd", arch="rocm")], db)
 
     assert stale.status == "offline"
+
+
+async def test_sync_gpus_writes_usable_vram_for_shared_memory_igpu():
+    """核显（igpu=1）落 spec.usable_vram_gb：min(共享堆, 节点内存×利用率)。
+
+    Arc B390 在 WSL 里 L0 报 25.36GB 共享堆、节点内存只有 16GB 配额，
+    不折算会让预检按 25.36GB 记账，放行必然 OOM 的模型。
+    """
+    from llmpod.services.node_service import sync_gpus
+
+    db = _FakeSession()
+    await sync_gpus(
+        "node-arc",
+        [
+            GpuInfo(
+                uuid="intel-b080-0",
+                index=0,
+                name="Intel Arc B390",
+                vendor="intel",
+                arch="level_zero",
+                total_vram_gb=25.36,
+                soc_model="Xe3|xmx=1|sg8=0|b2d=1|tpe=10|eus=96|igpu=1",
+                render_node="/dev/dxg",
+            )
+        ],
+        db,
+        node_memory_gb=15.39,
+    )
+
+    gpu = db.added[0]
+    assert gpu.spec["render_node"] == "/dev/dxg"
+    # 15.39 × 0.9 = 13.851 → 13.85；必须小于共享堆 25.36
+    assert gpu.spec["usable_vram_gb"] == 13.85
+
+
+async def test_sync_gpus_keeps_total_for_discrete_gpu():
+    """独显不落 usable_vram_gb，读侧继续用总显存，容量口径不变。"""
+    from llmpod.services.node_service import sync_gpus
+
+    db = _FakeSession()
+    await sync_gpus(
+        "node-nv",
+        [GpuInfo(uuid="GPU-x", index=0, name="RTX 4090", vendor="nvidia", arch="nvidia", total_vram_gb=24)],
+        db,
+        node_memory_gb=64,
+    )
+
+    assert "usable_vram_gb" not in db.added[0].spec

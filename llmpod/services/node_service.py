@@ -11,7 +11,13 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmpod.core.exceptions import Conflict, NotFound
+from llmpod.apps.manager.deployment.capacity import (
+    USABLE_VRAM_SPEC_KEY,
+    is_shared_memory_total,
+    shared_vram_capacity,
+)
 from llmpod.apps.manager.deployment.constants import DeploymentStatus
+from llmpod.apps.manager.deployment.resource_ledger import DEFAULT_GPU_MEMORY_UTILIZATION
 from llmpod.models.instance import Instance
 from llmpod.models.model_deployment import ModelDeployment
 from llmpod.models.node import Node
@@ -185,17 +191,22 @@ async def _audit_ip_change(node_id: str, hostname: str, old: str | None, new: st
     )
 
 
-async def sync_gpus(node_id: str, gpus: list[GpuInfo], db: AsyncSession):
+async def sync_gpus(node_id: str, gpus: list[GpuInfo], db: AsyncSession, node_memory_gb: float | None = None):
     """根据上报的 GPU 信息对节点的 GPU 记录进行更新或插入。
 
     本次上报里**不再出现**的卡置为离线，不删行：采集器遇到 KFD 歧义会整张卡不报，
     库里那行若仍是 ONLINE，调度会拿旧的渲染节点把部署落到一张已经不该用的卡上。
     行本身要留着——``deployment_gpu_assignment`` 有逻辑外键指过来，删了会丢历史。
+
+    ``node_memory_gb`` 用于折算核显的可用显存（共享内存的上限受节点内存约束），
+    不传就现查节点行——WSL 节点这里拿到的是虚拟机配额，正是该卡的实际上限。
     """
     # 已有行一次 in_ 预取建索引（$hello 重连 / GPU 集合变化热插拔都会全量跑本函数，
     # 逐卡点查是按卡数放的串行往返——16 卡节点一次注册即 16 次）
     valid_uuids = [g.uuid for g in gpus if g.uuid and g.arch]
     reported = {g.uuid for g in gpus if g.uuid}
+    if node_memory_gb is None:
+        node_memory_gb = await db.scalar(select(Node.memory_gb).where(Node.id == node_id))
     existing_by_uuid: dict[str, Gpu] = {}
     if valid_uuids:
         rows = (await db.execute(select(Gpu).where(Gpu.uuid.in_(valid_uuids)))).scalars()
@@ -223,6 +234,15 @@ async def sync_gpus(node_id: str, gpus: list[GpuInfo], db: AsyncSession):
             for key in ("soc_model", "render_node", "hip_index")
             if (value := getattr(gpu_info, key)) not in (None, "")
         }
+        # 核显：显存就是系统内存的一部分，L0 报的是共享堆上限而不是能分配的量。
+        # 落一个折算后的可用容量进 spec（唯一写点），供预检/账本/调度统一取数；
+        # 独显不落该键，读侧回落到 total_vram_gb，口径不变。
+        if is_shared_memory_total(gpu_info.total_vram_gb, gpu_info.soc_model):
+            capacity = shared_vram_capacity(
+                gpu_info.total_vram_gb, node_memory_gb, DEFAULT_GPU_MEMORY_UTILIZATION
+            )
+            if capacity is not None:
+                spec[USABLE_VRAM_SPEC_KEY] = capacity
 
         existing = existing_by_uuid.get(gpu_uuid)
 

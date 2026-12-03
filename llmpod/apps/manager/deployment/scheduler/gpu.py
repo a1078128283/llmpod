@@ -25,6 +25,7 @@ from llmpod.apps.manager.deployment.scheduler.pipeline import (
     EngineRequest,
     place_engine,
 )
+from llmpod.apps.manager.deployment.capacity import usable_vram_gb
 from llmpod.apps.manager.deployment.constants import MISSING_RENDER_NODE_DETAIL, is_missing_render_node
 from llmpod.config.constants import GpuStatus
 from llmpod.apps.manager.deployment.resource_ledger import (
@@ -602,18 +603,20 @@ def group_engines(instances) -> dict[str, list]:
 
 
 def card_reserve(g, vram_percent: float | None) -> float:
-    """该卡本次要预留的显存量：显存占比设定 → %×total；否则整卡。
+    """该卡本次要预留的显存量：显存占比设定 → %×容量；否则整卡。
 
     无显存占比时引擎按默认 ``--gpu-memory-utilization`` 抢占整卡（KV cache 填满
     total×util），预留须按整卡容量对齐，否则账本误判余量、并发部署堆同一卡 → 实际 OOM。
+    容量取 :func:`usable_vram_gb`（核显按共享内存可分配上限，不是 L0 的共享堆总数）。
     """
+    capacity = usable_vram_gb(g)
     if vram_percent:
-        return vram_percent * g.total_vram_gb
-    return g.total_vram_gb * DEFAULT_GPU_MEMORY_UTILIZATION
+        return vram_percent * capacity
+    return capacity * DEFAULT_GPU_MEMORY_UTILIZATION
 
 
 def physical_fits(g, reserve_gb: float, need_gb: float | None) -> bool:
-    """心跳实况物理闸：``total − used_vram_gb`` 装得下本次预留。
+    """心跳实况物理闸：``容量 − used_vram_gb`` 装得下本次预留。
 
     心跳缺失（``used_vram_gb is None``，管理端刚重启 / 未上报）时跳过——可用性优先，
     账本闸与 staging 复核仍在。首建 assign 与 restart 原卡再预留共用本判据，
@@ -622,7 +625,7 @@ def physical_fits(g, reserve_gb: float, need_gb: float | None) -> bool:
     used = getattr(g, "used_vram_gb", None)
     if used is None:
         return True
-    return reserve_fits(reserve_gb, need_gb, g.total_vram_gb - used)
+    return reserve_fits(reserve_gb, need_gb, usable_vram_gb(g) - used)
 
 
 def reserve_fits(reserve_gb: float, need_gb: float | None, available_gb: float) -> bool:
@@ -824,7 +827,7 @@ class GpuScheduler:
         reserve = card_reserve(g, vram_percent)
         if not physical_fits(g, reserve, vram_per_gpu_gb):
             return False  # 卡上已有占用（含平台外进程），再放一份进去会 OOM
-        return reserve_fits(reserve, vram_per_gpu_gb, self.ledger.get_available(g.uuid, g.total_vram_gb))
+        return reserve_fits(reserve, vram_per_gpu_gb, self.ledger.get_available(g.uuid, usable_vram_gb(g)))
 
     async def assign(
         self,
@@ -932,15 +935,16 @@ class GpuScheduler:
                 picked_allocated: dict[str, float] = {}
                 for g in cards:
                     reserve_gb = card_reserve(g, vram_percent)
+                    capacity_gb = usable_vram_gb(g)
                     if force:
                         # 强制预留：跳过容量校验直接记账（超额由用户承担，与 restart force 同口径）
                         await self.ledger.force_reserve(deployment_id, g.uuid, reserve_gb)
                     else:
-                        ok = await self.ledger.reserve(deployment_id, g.uuid, reserve_gb, g.total_vram_gb)
+                        ok = await self.ledger.reserve(deployment_id, g.uuid, reserve_gb, capacity_gb)
                         if not ok:
                             raise LLMPodValidationError(
                                 f"显存预留失败 gpu={g.uuid} "
-                                f"（需 {reserve_gb:.1f}GB，可用 {self.ledger.get_available(g.uuid, g.total_vram_gb):.1f}GB）"
+                                f"（需 {reserve_gb:.1f}GB，可用 {self.ledger.get_available(g.uuid, capacity_gb):.1f}GB）"
                             )
                     picked_allocated[g.uuid] = reserve_gb
                     picked_cards.add(g.uuid)

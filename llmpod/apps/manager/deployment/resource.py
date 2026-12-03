@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
+from llmpod.apps.manager.deployment.capacity import usable_vram_gb
 from llmpod.apps.manager.deployment.parallel import positive_int
 
 # —— 启发式兜底（架构元数据缺失时用；数值与历史口径一致，勿随意改）——
@@ -360,11 +361,13 @@ def lane_candidates(nodes, gpus, ledger, *, gpu_archs=None, pinned: str | None =
     for g in gpus:
         if archs is not None and getattr(g, "arch", None) not in archs:
             continue
-        avail = ledger.get_available(g.uuid, g.total_vram_gb)
-        # 物理闸同式（total − 心跳已用，不乘利用率上限——used 是实况，叠乘会双重折让）
+        # 容量取 usable_vram_gb：核显共享内存按可分配上限记账，不是 L0 报的共享堆总数
+        capacity = usable_vram_gb(g)
+        avail = ledger.get_available(g.uuid, capacity)
+        # 物理闸同式（容量 − 心跳已用，不乘利用率上限——used 是实况，叠乘会双重折让）
         used = getattr(g, "used_vram_gb", None)
         if used is not None:
-            avail = min(avail, max(0.0, g.total_vram_gb - used))
+            avail = min(avail, max(0.0, capacity - used))
         vram_by_node[g.node_id] = max(vram_by_node.get(g.node_id, 0.0), avail)
     return [
         LaneCandidate(

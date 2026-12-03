@@ -146,7 +146,7 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 
 ### 已验证的能力
 
-- **采集**：宿主与节点容器内都能枚举到 B390，上报 `arch=level_zero`、`soc_model` 含 `Xe3`、`xmx=1`、`sg8=0`、`eus=96`、`total_vram_gb=25.36`、`driver_version=25.18.33578`，WSL 下 `render_node=/dev/dxg`
+- **采集**：宿主与节点容器内都能枚举到 B390，上报 `arch=level_zero`、`soc_model` 含 `Xe3`、`xmx=1`、`sg8=0`、`eus=96`、`total_vram_gb=25.36`（共享堆，平台按 13.85 GB 记账）、`driver_version=25.18.33578`，WSL 下 `render_node=/dev/dxg`
 - **调度**：节点注册与卡名上报、部署预检的架构并集与显存/内存池计算、引擎与镜像目录下发
 - **展示**：前端引擎（OpenVINO GenAI、llama.cpp）与 Intel / Level Zero 卡型展示
 - **容器直通**：同时直通 `/dev/dxg` 与 `/dev/dri`、挂载整个 `/usr/lib/wsl` 后 `zeInit(1)=0`；只挂 `/usr/lib/wsl/lib` 会退到 `0x78000001`
@@ -170,7 +170,7 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 - **权限**：`/dev/dri/renderD*` 是 `root:render 660`，普通用户要在 `render` 组；容器要么 `--group-add render`，要么 privileged
 - **容器镜像必须自带 Intel 运行时**：官方 Debian slim 节点镜像不带，容器内只能走 sysfs 降级；需要完整字段就用 `docker/Dockerfile.ubuntu-intel`
 - **WSL 容器要挂整个 `/usr/lib/wsl`**：该目录同时含 `lib/` 与 `drivers/`，只挂 `lib/` 时 `libdxcore.so` 找不到驱动映射，枚举不到 GPU
-- **显存语义**：核显的「显存」是共享内存，`total_vram_gb` 上报的是 Windows 物理内存总量；真正能分配多少受 WSL VM 内存上限约束（默认 15 GB），预检通过不等于装得下
+- **显存语义**：核显的「显存」是共享内存，`total_vram_gb` 上报的是 Windows 物理内存总量；平台按 `min(共享堆, 节点内存 × 90%)` 折算成可分配容量（本机 25.36 → 13.85 GB），预检、账本、调度统一用这个值。它仍是估算，预检通过不等于一定装得下
 - **代码约束**：`DeploySpec` 目前 `extra=forbid`，设备直通通过 `privileged=True` 加 `driver_mounts` 表达，新增设备不要往 `extra` 里塞字段
 
 详细排障步骤、驱动与运行时安装见 [WSL2 / Docker 下检测 Intel Arc](docs/usage/intel-arc-linux.md)。

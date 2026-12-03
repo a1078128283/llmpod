@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any, Callable, Mapping
 
+from llmpod.apps.manager.deployment.capacity import usable_vram_gb
 from llmpod.apps.manager.deployment.constants import (
     MISSING_RENDER_NODE_DETAIL,
     CardState,
@@ -220,10 +221,11 @@ class PipelineRejection(LLMPodValidationError):
 
 
 def _tier_uniform(cards: list, need: int) -> list | None:
-    """从节点卡列表取同显存档的 need 张（档位取首张所属档；不够则该节点不合格）。"""
+    """从节点卡列表取同容量档的 need 张（档位取首张所属档；不够则该节点不合格）。"""
     by_tier: dict[float, list] = defaultdict(list)
     for g in cards:
-        by_tier[round(float(getattr(g, "total_vram_gb", 0) or 0), _TIER_PRECISION)].append(g)
+        # 档位按「能装多少」分，核显用折算后的容量（共享堆总量会把它错分到高档）
+        by_tier[round(usable_vram_gb(g), _TIER_PRECISION)].append(g)
     for t in sorted(by_tier, reverse=True):
         if len(by_tier[t]) >= need:
             return by_tier[t][:need]
