@@ -38,6 +38,7 @@ export interface TopologyGpu {
   node_id: string
   index: number
   name: string
+  /** 软件栈名，如 nvidia / cann / rocm / level_zero / cpu */
   arch: string
   /** 显存总量 GB */
   total_vram_gb: number

@@ -4,6 +4,19 @@ import { request } from './request'
 /** GPU 状态：online=在线 | stale=心跳过期 | offline=离线 */
 export type GpuStatus = 'online' | 'stale' | 'offline'
 
+/** GPU 架构展示文案;未收录架构保留原值,避免影响现有 nvidia/rocm/cann/cpu。 */
+export const GPU_ARCH_LABELS: Record<string, string> = {
+  level_zero: 'Level Zero / Intel Arc',
+  vulkan: 'Vulkan / Intel Arc',
+}
+
+/** 将后端 arch 原值转换为面向用户的展示文案。 */
+export function gpuArchLabel(arch: string | null | undefined): string {
+  if (!arch) return ''
+  const normalized = arch.trim().toLowerCase()
+  return GPU_ARCH_LABELS[normalized] ?? arch
+}
+
 /** GPU 实时指标摘要（来自节点心跳镜像；节点离线/未上报时为 null） */
 export interface GpuRuntime {
   /** 已用显存（GB） */
@@ -40,7 +53,7 @@ export interface GpuData {
   index: number
   /** GPU 型号名称 */
   name: string
-  /** 软件栈名，如 nvidia / cann / rocm / cpu */
+  /** 软件栈名，如 nvidia / cann / rocm / level_zero / cpu */
   arch: string
   /** 显存总量（GB） */
   total_vram_gb: number

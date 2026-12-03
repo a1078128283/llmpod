@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { message } from '@repo/hooks'
 import { AddOutline, CloseOutline } from '@vicons/ionicons5'
+import { gpuArchLabel } from '@/api/gpu'
 import { modelTagOptions, modelTypeOptions } from '@/views/model-release/useStore'
 import { useWizardStore } from '../useStore'
 
@@ -73,7 +74,7 @@ const gpuGroups = computed(() => {
     const hostnames = new Map(topo.nodes.map((node) => [node.id, node.hostname] as const))
     return pairs
       .map((pair) => ({
-        hostname: `副本${pair.seq} · ${hostnames.get(pair.nodeIds[0] ?? '') ?? pair.nodeIds[0] ?? '--'} · ${pair.arch}`,
+        hostname: `副本${pair.seq} · ${hostnames.get(pair.nodeIds[0] ?? '') ?? pair.nodeIds[0] ?? '--'} · ${gpuArchLabel(pair.arch)}`,
         gpus: pair.gpuUuids
           .map((uuid) => gpuByUuid.get(uuid))
           .filter((gpu): gpu is NonNullable<typeof gpu> => Boolean(gpu)),
@@ -81,12 +82,16 @@ const gpuGroups = computed(() => {
       .filter((item) => item.gpus.length > 0)
   }
   return topo.nodes
-    .map((nodeItem) => ({
-      hostname: nodeItem.hostname,
-      gpus: topo.gpus.filter(
+    .map((nodeItem) => {
+      const gpus = topo.gpus.filter(
         (gpu) => gpu.node_id === nodeItem.id && store.selectedGpuUuids.value.has(gpu.uuid),
-      ),
-    }))
+      )
+      const arch = gpuArchLabel(gpus[0]?.arch)
+      return {
+        hostname: arch ? `${nodeItem.hostname} · ${arch}` : nodeItem.hostname,
+        gpus,
+      }
+    })
     .filter((item) => item.gpus.length > 0)
 })
 const selectedCount = computed(() => store.allSelectedUuids.value.size)
@@ -111,7 +116,7 @@ const replicaDiff = computed(() => {
     const unitPlan = unitPlans.find((item) => item.role === unit?.role)
     return {
       seq: plan.seq,
-      arch: plan.arch,
+      arch: gpuArchLabel(plan.arch),
       hostname: hostnames.get(plan.node_ids[0] ?? '') ?? plan.node_ids[0] ?? '--',
       fit: plan.fit,
       image: unitPlan?.image ?? '--',

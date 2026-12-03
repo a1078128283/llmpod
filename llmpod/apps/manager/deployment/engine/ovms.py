@@ -1,0 +1,205 @@
+"""OpenVINO Model Server 引擎适配器（Intel GPU / Level Zero）。
+
+推理由 OVMS 完成，不依赖 inferzero。默认部署本地 OpenVINO IR；GGUF 是显式
+opt-in 路径，仅接受 OVMS 官方文档列出的模型族，避免把不支持的权重下载到
+启动阶段才失败。
+
+设备配置通过 ``render_node`` 区分原生 Linux（/dev/dri/renderD*）与 WSL2
+（/dev/dxg + /usr/lib/wsl）。WSL 路径来自 OVMS 官方 accelerator 文档。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from pathlib import PurePosixPath
+from typing import Any, ClassVar
+
+from llmpod.apps.manager.deployment.engine.base import (
+    EngineAdapter,
+    ParamSuggestion,
+    StartArgs,
+    intel_device_config,
+    merge_start_args,
+)
+from llmpod.apps.manager.deployment.command import command_argv
+from llmpod.apps.manager.deployment.schemas import DeviceConfig, EngineConfig, InstanceSpec, Topology
+from llmpod.config.enums import ModelType
+from llmpod.core.exceptions import LLMPodValidationError
+
+# https://docs.openvino.ai/2026/model-server/ovms_demos_gguf.html
+# 精确匹配模型名与尺寸；允许任意 Hugging Face 仓库组织和可选的 Meta- 前缀，
+# 以兼容官方仓库与常见 GGUF 镜像仓库，但不凭猜测放行新架构。
+_GGUF_SOURCE_PATTERNS = (
+    re.compile(r"^[^/]+/DeepSeek-R1-Distill-Qwen-(?:1\.5B|7B)(?:-GGUF)?$", re.IGNORECASE),
+    re.compile(r"^[^/]+/Qwen2\.5-(?:1\.5B|3B|7B)-Instruct(?:-GGUF)?$", re.IGNORECASE),
+    re.compile(r"^[^/]+/(?:Meta-)?Llama-3\.1-8B-Instruct(?:-GGUF)?$", re.IGNORECASE),
+    re.compile(r"^[^/]+/(?:Meta-)?Llama-3\.2-(?:1B|3B)-Instruct(?:-GGUF)?$", re.IGNORECASE),
+)
+
+
+def _engine_param(params: dict, key: str, flag: str) -> str:
+    """读取引擎参数；优先顶层字段，再读页面参数芯片写入的 ``extra_args``。"""
+    value = str((params or {}).get(key) or "").strip()
+    if value:
+        return value
+    parsed = StartArgs.parse(list((params or {}).get("extra_args") or []))
+    return str(parsed.flags.get(flag) or "").strip()
+
+
+def _source_model(params: dict) -> str:
+    """读取并校验 GGUF 来源仓库。
+
+    Args:
+        params: 用户引擎参数。
+
+    Returns:
+        官方 GGUF frontend 已覆盖的 Hugging Face 仓库名。
+
+    Raises:
+        LLMPodValidationError: 未提供来源或模型族不在白名单。
+    """
+    source = _engine_param(params, "source_model", "--source_model")
+    if not source:
+        raise LLMPodValidationError(
+            "OVMS 的 GGUF 模式必须提供 --source_model（Hugging Face 仓库名）；"
+            "本地 OpenVINO IR 模式无需此参数"
+        )
+    if not any(pattern.fullmatch(source) for pattern in _GGUF_SOURCE_PATTERNS):
+        raise LLMPodValidationError(
+            f"OVMS 2026.5 GGUF frontend 尚未确认支持 {source!r}。"
+            "支持 Qwen2.5、DeepSeek-R1-Distill-Qwen、Llama-3.1/3.2 的指定尺寸；"
+            "Qwen3.6 等模型请先导出 OpenVINO IR，或显式使用兼容的自定义镜像"
+        )
+    return source
+
+
+def _ir_model_path(model_path: str) -> str:
+    """把模型目录规范化为 XML 路径；拒绝不存在的本地 IR 形态。"""
+    path = PurePosixPath(model_path)
+    if path.suffix.lower() == ".xml":
+        return str(path)
+    if path.name == "openvino_model.xml":
+        return str(path)
+    return str(path / "openvino_model.xml")
+
+
+class OvmsAdapter(EngineAdapter):
+    """OVMS 适配器：本地 IR + 白名单 GGUF，Intel GPU 单卡。"""
+
+    # 官方缩写全大写，capitalize() 会渲染成 "Ovms"
+    display_name = "OVMS"
+    supported_formats: ClassVar[list[str]] = ["openvino", "gguf"]
+    supported_gpu_archs: ClassVar[list[str]] = ["level_zero"]
+    # OVMS 2026.5 起 VLM 走同一条 text_generation 管道（OpenAI chat/completions 收
+    # image_url / video），分类上就是 multimodal，声明 LLM 单类别会把 VLM 判成不支持。
+    # 注意：这里放开的是「引擎能力」，模型本身还得是 OVMS 能加载的 IR（或白名单 GGUF）。
+    supported_categories: ClassVar[list[ModelType]] = [ModelType.LLM, ModelType.MULTIMODAL]
+    supported_operations: ClassVar[list[str]] = ["chat.completions"]
+    supported_parallel: ClassVar[list[str]] = []
+    supported_protocols: ClassVar[list[str]] = ["openai"]
+    default_protocol = "openai"
+    supports_multinode = False
+    tp_splits_by_heads = False
+    supported_features: ClassVar[list[str]] = ["speculative"]
+    single_node_arch_labels: ClassVar[dict[str, str]] = {"level_zero": "Intel Arc (Level Zero)"}
+    deployable = True
+    protected_flags: ClassVar[list[str]] = [
+        "--model_name", "--model_path", "--model_repository_path",
+        "--target_device", "--rest_port", "--task",
+    ]
+    command_placeholder_flags: ClassVar[dict[str, str]] = {
+        "--model_path": "{model_path}",
+        "--model_name": "{served_model_name}",
+        "--rest_port": "{port}",
+    }
+    command_prefix: ClassVar[list[str]] = ["ovms"]
+    entrypoint = None
+    default_port = 8000
+    default_network_mode = "host"
+    param_suggestions: ClassVar[list[ParamSuggestion]] = [
+        ParamSuggestion(name="--source_model", hint="GGUF 模式的 Hugging Face 来源仓库（IR 模式留空）"),
+        ParamSuggestion(name="--gguf_filename", hint="GGUF 文件名；分片模型只填第一片"),
+        ParamSuggestion(name="--draft_model_path", hint="可选：包含 openvino_mtp_model.xml 的 MTP 头目录"),
+    ]
+
+    @classmethod
+    def build_device_config(cls, instance: InstanceSpec, gpu_arch: str) -> DeviceConfig:
+        """Intel 设备直通折给 ``intel_device_config``（与 llama.cpp 同一条路径）。
+
+        设备/挂载口径的实测结论（/dev/dxg + /dev/dri 两个都要、``/usr/lib/wsl`` 必须
+        整目录挂）写在 base 里的公共实现，两个引擎共用一份，避免改一处漏一处。
+        """
+        if gpu_arch != "level_zero":
+            raise NotImplementedError(f"OVMS 不支持的软件栈：{gpu_arch}")
+        return intel_device_config(instance)
+
+    @classmethod
+    def build_env(cls, instance: InstanceSpec, topology: Topology, engine_config: EngineConfig,
+                  health_timeout_s: int = 600) -> dict:
+        """GGUF 导出/服务只使用已挂载模型，禁止 Hugging Face 隐式回源。"""
+        return {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+
+    @classmethod
+    def health_check(cls) -> tuple[str, Callable[[Any], bool]]:
+        """OVMS 的模型列表端点同时验证 REST 服务与模型加载状态。"""
+        return "/v1/models", lambda response: getattr(response, "status_code", 0) == 200
+
+    def command_run_argv(self, rendered: str, arch: str) -> tuple[list[str] | None, list[str]]:
+        """拦掉「把 GGUF 当 IR 塞进 --model_path」的命令模板。
+
+        前端把预检回显的整条命令当可编辑模板回传，模板一旦是旧版本（或手改成
+        ``--model_path xxx.gguf``），OVMS 会把它当 IR 单模型打开，容器起 6 秒就
+        ``Invalid model file`` 退出——报错离原因很远，所以在提交时直接拦。
+        """
+        try:
+            parsed = StartArgs.parse(command_argv(rendered))
+        except Exception:  # 解析失败交给父类按 shell 形态处理
+            return super().command_run_argv(rendered, arch)
+        model_path = str(parsed.flags.get("--model_path") or "")
+        if model_path.lower().endswith(".gguf"):
+            raise LLMPodValidationError(
+                "OVMS 的 --model_path 只接受 OpenVINO IR 的 .xml（或含 openvino_model.xml 的目录），"
+                "不能直接指向 GGUF 文件。本地 GGUF 请改用 llama.cpp 引擎"
+                "（Intel 卡选 arch=level_zero 的 server-intel 镜像），"
+                "或把权重转成 OpenVINO IR 后再用 OVMS。"
+            )
+        return super().command_run_argv(rendered, arch)
+
+    def assemble_args(self, instance: InstanceSpec, topology: Topology, image_entry,
+                      engine_params: dict) -> list[str]:
+        """GGUF 的 source_model 来自用户参数，系统参数生成必须看到同一份参数。
+
+        基类先用空 ``engine_params`` 生成系统层，适用于参数完全由结构字段决定的引擎；
+        OVMS 的 GGUF 模式需要用户提供 ``--source_model``，因此覆盖此入口，避免预检阶段
+        在用户参数合并前就误报“缺少来源仓库”。
+        """
+        engine_version = image_entry.engine_version if image_entry else None
+        system = self.generate_start_args(instance, topology, engine_params or {}, engine_version=engine_version)
+        image_args = (image_entry.params.get("args") if image_entry else []) or []
+        user_args = list((engine_params or {}).get("extra_args") or [])
+        return merge_start_args(image_args, system, user_args, set(self.protected_flags))
+
+    def generate_start_args(self, instance: InstanceSpec, topology: Topology, engine_params: dict,
+                            *, engine_version: str | None = None) -> list[str]:
+        """构造 OVMS argv；IR 与 GGUF 使用两套互斥参数。"""
+        if not instance.model_path:
+            raise LLMPodValidationError("OVMS 缺少模型路径")
+        port = int(instance.port or self.default_port)
+        served = instance.served_model_name or PurePosixPath(instance.model_path).name
+        gguf = str(instance.model_path).lower().endswith(".gguf")
+        args = ["--model_name", str(served), "--target_device", "GPU", "--rest_port", str(port)]
+        if gguf:
+            params = engine_params or {}
+            source = _source_model(params)
+            filename = _engine_param(params, "gguf_filename", "--gguf_filename") or PurePosixPath(instance.model_path).name
+            if not filename.lower().endswith(".gguf"):
+                raise LLMPodValidationError("OVMS gguf_filename 必须是 .gguf 文件名")
+            repository = str(PurePosixPath(instance.model_path).parent)
+            args += ["--model_repository_path", repository, "--task", "text_generation",
+                     "--source_model", source, "--gguf_filename", filename]
+            if str(params.get("enable_mtp", "false")).lower() in {"1", "true", "yes"}:
+                args += ["--draft_model_path", repository]
+        else:
+            args += ["--model_path", _ir_model_path(instance.model_path)]
+        return args

@@ -19,6 +19,7 @@ import {
 } from '@vicons/ionicons5'
 import { message, useConfirm } from '@repo/hooks'
 import type { TopologyGpu, TopologyNode } from '@/api/topology'
+import { gpuArchLabel } from '@/api/gpu'
 import SelectClusterCard from '../components/SelectClusterCard.vue'
 import SelectGpuCard from '../components/SelectGpuCard.vue'
 import SelectNodeCard from '../components/SelectNodeCard.vue'
@@ -171,7 +172,7 @@ const replicaCards = computed(() => {
     else if (!uuids.length) summary = '未选卡'
     else if (!singleBucket) summary = `${uuids.length} 张 · 跨节点/架构`
     else
-      summary = `${hostnames.get(nodeIds[0] ?? '') ?? nodeIds[0] ?? '--'}·${archs[0] ?? ''} ×${uuids.length}`
+      summary = `${hostnames.get(nodeIds[0] ?? '') ?? nodeIds[0] ?? '--'}·${gpuArchLabel(archs[0])} ×${uuids.length}`
     return {
       index,
       seq: index + 1,

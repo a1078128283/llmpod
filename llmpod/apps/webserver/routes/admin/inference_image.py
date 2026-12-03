@@ -129,7 +129,7 @@ async def list_engines(
             out.append(
                 EngineOut(
                     engine=name,
-                    display_name=name.capitalize(),
+                    display_name=a.display_name or name.capitalize(),
                     supported_formats=list(a.supported_formats),
                     supported_gpu_archs=list(a.supported_gpu_archs),
                     supported_categories=list(a.supported_categories),

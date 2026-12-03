@@ -81,8 +81,15 @@ describe('brandIcons 拓扑节点品牌图标匹配', () => {
     expect(nameOf(gpuBrandIcon('gfx1201', 'rocm'))).toBe('BrandAmd')
   })
 
+  it('GPU:Intel Arc 按品牌、型号和 Level Zero 软件栈命中', () => {
+    expect(nameOf(gpuBrandIcon('Intel(R) Arc(TM) B390 GPU'))).toBe('BrandIntel')
+    expect(nameOf(gpuBrandIcon('Arc B580'))).toBe('BrandIntel')
+    expect(nameOf(gpuBrandIcon('unknown', 'level_zero'))).toBe('BrandIntel')
+    expect(nameOf(engineBrandIcon('OpenVINO Model Server'))).toBe('BrandIntel')
+  })
+
   it('GPU:未知型号返回 null;型号词不误伤异厂名称', () => {
-    expect(gpuBrandIcon('Intel Arc A770')).toBeNull()
+    expect(gpuBrandIcon('unknown')).toBeNull()
     expect(gpuBrandIcon('')).toBeNull()
     // Ascend 名称不应误命中 NVIDIA 型号词(a10 等)
     expect(nameOf(gpuBrandIcon('Ascend 910B'))).toBe('BrandAscend')

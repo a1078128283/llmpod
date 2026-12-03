@@ -1,0 +1,129 @@
+# syntax=docker/dockerfile:1.7
+# Ubuntu 24.04 版 llmpod 镜像：内置 Intel Arc 计算运行库。
+#
+# 用途：原生 Linux + Intel Arc 节点。官方 Dockerfile 基于 Debian slim，不含
+# Level Zero / OpenCL 用户态运行库，采集器只能从 DRM sysfs 降级读取基础信息。
+# 本镜像直接从 Intel PPA 安装 26.x UMD，使 node 角色能用 Level Zero + OpenCL
+# 完整枚举 Arc（B390/Xe3、B580/Xe2）。
+#
+# 构建：
+#   docker build -f docker/Dockerfile.ubuntu-intel \
+#     -t llmpod/node-ubuntu-intel:local ..
+#
+# 原生 Linux 节点：
+#   docker run -d --name llmpod-node --privileged --network host \
+#     --device /dev/dri \
+#     -v /var/run/docker.sock:/var/run/docker.sock \
+#     -v /data/models:/data/models \
+#     -e LLMPOD_NODE_MANAGER_URL=ws://<manager>:8080/ws/node \
+#     llmpod/node-ubuntu-intel:local node
+#
+# WSL2 节点（/dev/dxg 是转发通道，/dev/dri/renderD* 是 UMD 打开的节点，两个都要挂；
+# 只挂 /dev/dxg 时容器内只能枚举到 NPU）：
+#   docker run -d --name llmpod-node --privileged --network host \
+#     --device /dev/dxg:/dev/dxg --device /dev/dri:/dev/dri \
+#     -v /usr/lib/wsl:/usr/lib/wsl:ro \
+#     -v /var/run/docker.sock:/var/run/docker.sock \
+#     -v /data/models:/data/models \
+#     -e LLMPOD_NODE_MANAGER_URL=ws://<manager>:8080/ws/node \
+#     llmpod/node-ubuntu-intel:local node
+
+ARG PYTHON_VERSION=3.12
+ARG UV_VERSION=0.5.11
+
+# ---------------------------------------------------------------------
+# Stage 1: builder —— 用 uv 安装 Python 依赖到 /opt/venv
+# ---------------------------------------------------------------------
+FROM ubuntu:24.04 AS builder
+
+ARG UV_VERSION
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    PATH=/opt/venv/bin:$PATH
+
+# Ubuntu 24.04 自带 Python 3.12；uv.lock 固定版本，构建环境与官方镜像一致。
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update -qq && apt-get install -y --no-install-recommends \
+        python3 python3-venv python3-pip build-essential curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Ubuntu 24.04 启用 PEP 668；这是隔离的 builder 阶段，不会污染 runtime。
+RUN pip3 install --no-cache-dir --break-system-packages "uv==${UV_VERSION}"
+
+WORKDIR /app
+
+# 先拷依赖清单，依赖不变时复用层缓存。
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-dev --extra node
+
+COPY llmpod ./llmpod
+COPY scripts ./scripts
+COPY alembic.ini ./
+COPY alembic ./alembic
+RUN uv sync --frozen --no-dev --extra node
+
+# ---------------------------------------------------------------------
+# Stage 2: runtime —— Ubuntu 24.04 + Intel compute runtime
+# ---------------------------------------------------------------------
+FROM ubuntu:24.04 AS runtime
+
+ARG PYTHON_VERSION
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH=/opt/venv/bin:$PATH \
+    LLMPOD_NODE_ID_FILE=/app/data/node_id \
+    LLMPOD_NODE_TOKEN_FILE=/app/data/node_token
+
+# Intel 官方 GPU 仓库，版本与 WSL 宿主保持一致。
+# 25.18 是首个带 xe3_core 的可用版本（Arc B390）；kobuk PPA 的 26.x 在 WSL 下
+# 会出现 OpenCL 平台加载失败（clinfo 0 platforms），因此显式 pin 到 25.18。
+ARG INTEL_COMPUTE_VERSION=25.18.33578.15-1146~24.04
+ARG INTEL_L0_VERSION=1.21.9.0-1136~24.04
+
+RUN set -e; \
+    apt-get update -qq; \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg; \
+    curl -fsSL https://repositories.intel.com/gpu/intel-graphics.key \
+      | gpg --dearmor -o /usr/share/keyrings/intel-graphics.gpg; \
+    printf 'Types: deb\nURIs: https://repositories.intel.com/gpu/ubuntu\nSuites: noble\nComponents: unified\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/intel-graphics.gpg\n' \
+      > /etc/apt/sources.list.d/intel-gpu.sources; \
+    apt-get update -qq; \
+    apt-get install -y --no-install-recommends \
+        intel-opencl-icd=${INTEL_COMPUTE_VERSION} \
+        libze-intel-gpu1=${INTEL_COMPUTE_VERSION} \
+        intel-ocloc=${INTEL_COMPUTE_VERSION} \
+        libze1=${INTEL_L0_VERSION} \
+        libze-dev \
+        ocl-icd-libopencl1 \
+        clinfo \
+        libgomp1 \
+        tini \
+        python3 \
+        curl \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /app /app
+
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh && mkdir -p /app/data
+
+WORKDIR /app
+
+EXPOSE 8080 8090
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
+CMD ["node"]

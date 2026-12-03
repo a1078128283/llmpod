@@ -73,7 +73,7 @@ class ClusterGpuInfo(BaseModel):
     name: str = Field("", description="GPU 型号（catalog gpu_model glob 匹配用）")
     driver_version: str | None = Field(None, description="驱动/CANN 版本（catalog 区间匹配用）")
     render_node: str | None = Field(
-        None, description="AMD 专用：渲染设备节点路径（缺则部署期无法按卡注入设备，选卡阶段即灰化）"
+        None, description="AMD/Intel 专用：渲染设备节点路径（原生 Linux 为 /dev/dri，WSL2 为 /dev/dxg）"
     )
     total_vram_gb: float
     available_vram_gb: float
@@ -84,7 +84,7 @@ class ClusterGpuInfo(BaseModel):
     grey_reason: str | None = Field(
         None,
         description=(
-            "灰化原因：arch_mismatch(架构不被引擎支持) | missing_render_node(AMD 卡缺渲染节点，"
+            "灰化原因：arch_mismatch(架构不被引擎支持) | missing_render_node(AMD/Intel 卡缺渲染节点，"
             "等节点重新上报可自愈) | no_image(引擎/镜像对该卡型号/驱动/镜像tag无匹配) | offline(离线) | None(可选用)"
         ),
     )

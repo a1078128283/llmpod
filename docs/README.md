@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 使用 | [部署指南](usage/deployment.md) | Docker Compose 安装、配置、升级与运维 |
 | 使用 | [API 接入](usage/api.md) | 接口列表、鉴权与调用示例 |
+| 使用 | [Intel Arc Linux 检测](usage/intel-arc-linux.md) | 原生 Linux 内核、运行库、设备权限与节点配置 |
 | 开发 | [后端开发指南](development/README.md) | 技术架构、环境搭建、常用命令与项目结构 |
 
 ## 目录约定
@@ -17,7 +18,8 @@ docs/
 ├── README.md               # 文档索引
 ├── usage/                  # 面向使用者：部署、配置、API 接入
 │   ├── deployment.md
-│   └── api.md
+│   ├── api.md
+│   └── intel-arc-linux.md
 └── development/            # 后端环境、架构、开发流程
     └── README.md
 ```

@@ -5,6 +5,7 @@ import NodeCard from '@/views/node-pool/topology/components/NodeCard.vue'
 import { gpuBrandIcon } from '@/views/node-pool/topology/components/brandIcons'
 import { GPU_STATUS_MAP } from '@/views/node-pool/topology/useStore'
 import type { TopologyGpu } from '@/api/topology'
+import { gpuArchLabel } from '@/api/gpu'
 import { REPLICA_COLORS, useWizardStore } from '../useStore'
 
 const props = defineProps<NodeProps>()
@@ -12,7 +13,7 @@ const store = useWizardStore()
 
 const gpu = computed(() => props.data.record as TopologyGpu)
 const statusDot = computed(() => GPU_STATUS_MAP[gpu.value.status]?.dot ?? 'bg-secondary')
-/** GPU 厂商品牌图标(NVIDIA/AMD/昇腾),未命中回退通用芯片图标 */
+/** GPU 厂商品牌图标(NVIDIA/AMD/昇腾/Intel),未命中回退通用芯片图标 */
 const icon = computed(() => gpuBrandIcon(gpu.value.name, gpu.value.arch) ?? HardwareChipOutline)
 
 /** 选中态:属于当前编辑副本(画布勾选只作用于激活副本) */
@@ -75,7 +76,7 @@ const disabledReason = computed(() => {
   <NodeCard
     :icon="icon"
     :title="gpu.name"
-    :subtitle="`GPU ${gpu.index}`"
+    :subtitle="`${gpuArchLabel(gpu.arch)} · GPU ${gpu.index}`"
     :status-color="statusDot"
     :selected="selected"
     :dimmed="!selectable && !ownedByOther"

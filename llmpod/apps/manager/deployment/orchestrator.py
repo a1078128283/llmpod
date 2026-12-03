@@ -216,7 +216,7 @@ async def _stamp_assigned_instances(
         # 不注入变量，收窄靠设备直通，见 rocm_device_config）。任一卡缺渲染节点就整体
         # 留 None——按卡过滤会让列表悄悄变短、与分配卡数错位，而引擎侧的 fail-closed
         # 正是靠「列表为空」触发；宁可在创建期拒绝，也不静默部署一个少挂设备的实例。
-        if uuids and inst.gpu_arch == "rocm" and all(u in pool_by_uuid for u in uuids):
+        if uuids and inst.gpu_arch in {"rocm", "level_zero"} and all(u in pool_by_uuid for u in uuids):
             cards = [pool_by_uuid[u] for u in uuids]
             if not any(is_missing_render_node(c) for c in cards):
                 inst.render_nodes = [c.render_node for c in cards]

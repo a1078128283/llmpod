@@ -59,8 +59,10 @@ def type_from_pipeline_tag(tag: str | None) -> str | None:
 
 
 def infer_format(filenames: list[str]) -> str | None:
-    """按权重文件扩展名推断格式。优先级 safetensors > gguf > pytorch > onnx。"""
+    """按权重文件扩展名推断格式。OpenVINO XML 必须优先于同目录的 .bin。"""
     names = [n.lower() for n in filenames]
+    if any(n.endswith(".xml") for n in names):
+        return "openvino"
     if any(n.endswith(".safetensors") for n in names):
         return "safetensors"
     if any(n.endswith(".gguf") for n in names):

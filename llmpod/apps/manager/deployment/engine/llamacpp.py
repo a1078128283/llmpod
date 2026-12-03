@@ -15,6 +15,7 @@ from llmpod.apps.manager.deployment.engine.base import (
     KVCacheDtypeOption,
     _flag_value,
     has_flag,
+    intel_device_config,
     nvidia_device_config,
 )
 from llmpod.apps.manager.deployment.resource import NGL_ALL
@@ -44,7 +45,9 @@ class LlamaCppAdapter(EngineAdapter):
     """llama.cpp 适配器（GGUF）。"""
 
     supported_formats = ["gguf"]
-    supported_gpu_archs = ["nvidia", "cpu"]
+    # level_zero = Intel Arc（SYCL/Vulkan 版 llama-server）。GGUF 原生可跑，不需要
+    # 转 OpenVINO IR，也不用管 OVMS 的 GGUF 白名单——这是 Intel 卡上跑任意 GGUF 的路子。
+    supported_gpu_archs = ["nvidia", "level_zero", "cpu"]
     # 多模态：GGUF 仓库带 mmproj 视觉投影器时由 ``--mmproj`` 启用（见 generate_start_args）
     supported_categories = [ModelType.LLM, ModelType.MULTIMODAL, ModelType.EMBEDDING]
     supported_operations = ["chat.completions", "embeddings"]
@@ -111,6 +114,9 @@ class LlamaCppAdapter(EngineAdapter):
     def build_device_config(cls, instance: InstanceSpec, gpu_arch: str) -> DeviceConfig:
         if gpu_arch == "nvidia":
             return nvidia_device_config(instance)
+        if gpu_arch == "level_zero":
+            # Intel Arc：/dev/dxg(WSL) + /dev/dri + 整个 /usr/lib/wsl 挂载，与 OVMS 同源
+            return intel_device_config(instance)
         if gpu_arch == "cpu":
             # 纯 CPU：不申请任何 GPU 设备。必须显式给 gpus=None（[] 在 Node 侧等于「全部 GPU」）
             return DeviceConfig(gpus=None)

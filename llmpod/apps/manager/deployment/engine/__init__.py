@@ -7,6 +7,7 @@ from llmpod.apps.manager.deployment.engine.vllm import VLLMAdapter
 from llmpod.apps.manager.deployment.engine.sglang import SGLangAdapter
 from llmpod.apps.manager.deployment.engine.llamacpp import LlamaCppAdapter
 from llmpod.apps.manager.deployment.engine.mindie import MindIEAdapter
+from llmpod.apps.manager.deployment.engine.ovms import OvmsAdapter
 from llmpod.core.exceptions import LLMPodValidationError
 
 # engine 名 → 适配器类（sglang/llamacpp 为能力声明就绪的占位，参数生成 v1 未实现）
@@ -15,6 +16,7 @@ _REGISTRY: dict[str, type[EngineAdapter]] = {
     "sglang": SGLangAdapter,
     "llamacpp": LlamaCppAdapter,
     "mindie": MindIEAdapter,
+    "ovms": OvmsAdapter,
 }
 
 
@@ -42,6 +44,7 @@ __all__ = [
     "SGLangAdapter",
     "LlamaCppAdapter",
     "MindIEAdapter",
+    "OvmsAdapter",
     "get_adapter",
     "registered_engines",
 ]

@@ -331,7 +331,7 @@ class EnsureModelExecutor(Executor):
 
 
 # verify 用权重扩展名（与 manager 侧 inference.WEIGHT_EXTS 对齐，本地复刻避免 node 依赖 manager 模块）
-_VERIFY_WEIGHT_EXTS = (".safetensors", ".gguf", ".bin", ".pt", ".pth", ".ckpt", ".onnx")
+_VERIFY_WEIGHT_EXTS = (".safetensors", ".gguf", ".xml", ".bin", ".pt", ".pth", ".ckpt", ".onnx")
 # 下载器下载完成时落盘的文件清单（相对 local_dir）——verify 的完整性判定依据。
 # 逐文件下载（hf_hub_download / manager 文件服务）在**文件之间**可能被中断/取消，而权重名
 # 形如 ``layers-0.safetensors``（无 ``-of-N``）时命名启发式无法推断期望分片总数；清单把

@@ -27,6 +27,7 @@ import time
 from llmpod.apps.node.collectors.gpu.amd import AmdCollector
 from llmpod.apps.node.collectors.gpu.ascend import AscendCollector
 from llmpod.apps.node.collectors.gpu.base import GpuCollectorBase
+from llmpod.apps.node.collectors.gpu.intel import IntelCollector
 from llmpod.apps.node.collectors.gpu.nvidia import NvidiaCollector
 from llmpod.tunnel.schemas.system import GpuInfo
 
@@ -37,6 +38,7 @@ REGISTRY: tuple[GpuCollectorBase, ...] = (
     NvidiaCollector(),
     AscendCollector(),
     AmdCollector(),
+    IntelCollector(),
 )
 
 __all__ = [

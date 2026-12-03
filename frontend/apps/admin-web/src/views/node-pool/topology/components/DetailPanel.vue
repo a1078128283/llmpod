@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CloseOutline } from '@vicons/ionicons5'
+import { gpuArchLabel } from '@/api/gpu'
 import type { GraphNodeType, PanelSelection } from '../graph'
 import {
   DEPLOY_HEALTH_MAP,
@@ -72,6 +73,7 @@ const rows = computed<[string, string][]>(() => {
       const gpu = sel.record as GpuNodeData
       return [
         ['型号', gpu.name],
+        ['架构', gpuArchLabel(gpu.arch) || '--'],
         ['编号', `#${gpu.id}`],
         ['所属节点', gpu.nodeHost],
         ['显存', `已用 ${gpu.usedVramGb}/${gpu.memory}GB`],

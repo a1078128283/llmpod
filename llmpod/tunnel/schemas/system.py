@@ -67,9 +67,9 @@ class GpuInfo(BaseModel):
     index: int
     name: str
     vendor: str = ""  # 厂商标识：nvidia / ascend / ...（用于多厂商区分）
-    arch: str = ""  # 软件栈名：nvidia / cann / rocm / cpu（驱动镜像选择/设备配置，所有 collector 必填）
+    arch: str = ""  # 软件栈名：nvidia / cann / rocm / level_zero / cpu（驱动镜像选择/设备配置，所有 collector 必填）
     soc_model: str | None = None  # SoC/架构型号（Ascend 310p/910b/a3...；AMD gfx1201；NVIDIA 不填），写库进 spec jsonb
-    # AMD 专用：推理容器按卡注入所需的两个事实（渲染设备节点、HIP 设备序号）。本模型
+    # AMD/Intel 专用：推理容器按卡注入所需的两个事实（渲染设备节点、HIP 设备序号）。本模型
     # 不设 extra="forbid"，故新字段对旧 manager 向后兼容（静默忽略）。
     render_node: str | None = None  # 渲染设备节点，如 /dev/dri/renderD129
     hip_index: int | None = None  # HIP 设备序号（≠ 内核 card 号，按 KFD 拓扑推导）

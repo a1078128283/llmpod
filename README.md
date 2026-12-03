@@ -69,7 +69,7 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 
 - **节点接入**：通过管理端生成接入命令，统一管理集群与计算节点，查看在线状态和资源信息；接入命令内置 NVIDIA 驱动检测与安装引导、Docker 环境检查。支持 ARM64（aarch64）节点接入。
 - **节点运维**：管理端可对节点容器下发版本升级（落后节点在列表中标记，可一键升级）；离线报废的节点支持连同其上部署一并强制移除。
-- **设备监控**：支持 NVIDIA GPU、Ascend NPU 探测与监控，查看显存、利用率、温度等设备指标，以及节点 CPU、内存和磁盘状态。
+- **设备监控**：支持 NVIDIA GPU、Ascend NPU、Intel Arc GPU 探测与监控，查看显存、利用率、温度等设备指标，以及节点 CPU、内存和磁盘状态。Intel Arc 通过 Level Zero + OpenCL 识别架构与推理能力，原生 Linux 与 WSL2 均可作为节点。
 - **资源拓扑**：展示集群、节点、设备与模型部署之间的关系，结合资源占用选择部署位置。
 
 ### 模型导入与部署
@@ -90,9 +90,10 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 | vLLM | NVIDIA GPU、Ascend NPU | 单机部署；NVIDIA 环境支持多机部署 |
 | SGLang | NVIDIA GPU | 单机及多机部署 |
 | llama.cpp | NVIDIA GPU、CPU | GGUF 模型的单机 GPU 或纯 CPU 推理 |
+| OVMS | Intel Arc GPU（Level Zero） | OpenVINO IR 推理；GGUF 支持 OVMS 官方列出的模型族，单机部署 |
 | MindIE | Ascend NPU（310P 系列） | 昇腾官方推理引擎，对话模型的单机部署 |
 
-支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群上分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。
+支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群中分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。Intel Arc 的节点准备、OpenVINO IR 导出与 OVMS 部署见[部署指南](docs/usage/deployment.md#intel-arclevel-zero--ovms)。
 
 ### 统一 API 网关与服务发布
 

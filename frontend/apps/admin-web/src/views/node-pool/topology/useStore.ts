@@ -41,7 +41,7 @@ export interface FlowGpu {
   nodeId: string
   /** 型号,如 RTX 4090 */
   name: string
-  /** 软件栈名(nvidia/cann/rocm/cpu;品牌图标兜底匹配用) */
+  /** 软件栈名(nvidia/cann/rocm/level_zero/cpu;品牌图标兜底匹配用) */
   arch?: string
   /** 显存总量 GB */
   memory: number

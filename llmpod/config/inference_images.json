@@ -522,6 +522,7 @@
     "sglang:0.5.21": {
       "parser_auto": true
     },
+    "ovms:2026.5.0": {},
     "llamacpp:b10991": {},
     "llamacpp:b11243": {},
     "sglang:0.4.8": {
@@ -790,6 +791,38 @@
     }
   },
   "images": [
+    {
+      "id": "ovms-intel-gpu-2026.5.0",
+      "engine": "ovms",
+      "arch": "level_zero",
+      "gpu_model": ["*"],
+      "engine_version": "2026.5.0",
+      "image": "openvino/model_server:2026.5.0-gpu",
+      "default": true,
+      "params": {},
+      "notes": "Intel GPU (Level Zero); native Linux /dev/dri or WSL2 /dev/dxg"
+    },
+    {
+      "id": "llamacpp-intel-level-zero",
+      "engine": "llamacpp",
+      "arch": "level_zero",
+      "gpu_model": ["*"],
+      "engine_version": null,
+      "image": "ghcr.io/ggml-org/llama.cpp:server-intel",
+      "default": true,
+      "params": {},
+      "notes": "Intel Arc SYCL 版 llama-server（GGUF 原生，无需转 IR）；WSL2 需 /dev/dxg + /dev/dri + 整个 /usr/lib/wsl 挂载"
+    },
+    {
+      "id": "llamacpp-intel-vulkan",
+      "engine": "llamacpp",
+      "arch": "level_zero",
+      "gpu_model": ["*"],
+      "engine_version": null,
+      "image": "ghcr.io/ggml-org/llama.cpp:server-vulkan",
+      "params": {},
+      "notes": "Intel Arc Vulkan 版（压缩层 0.33GB，比 SYCL 版小十倍）；要求宿主有可用 Vulkan ICD，WSL2 下通常拿不到 dzn，用前先跑 --list-devices 确认"
+    },
     {
       "id": "vllm-nvidia-default",
       "engine": "vllm",

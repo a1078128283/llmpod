@@ -23,6 +23,63 @@ docker compose version
 
 推理引擎仍需支持目标 CPU 架构和实际加速卡。QEMU 的 ARM64 环境可验证安装、管理端、API 网关和 CPU 节点的启动流程；GPU/NPU 驱动与推理性能需要在真实 ARM64 设备上验证。
 
+## Intel Arc（Level Zero / OVMS）
+
+LLMPod 通过 Intel Level Zero + OpenCL 采集 Arc GPU，并使用 OpenVINO Model Server（OVMS）提供 OpenAI 兼容推理。该路径不依赖 inferzero，也不把 inferzero 嵌入平台。
+
+### 节点要求
+
+| 运行形态 | 设备节点 | 驱动库挂载 | 说明 |
+| --- | --- | --- | --- |
+| 原生 Linux | `/dev/dri/renderD*` | 无需额外挂载 | 需要可用的 Intel 显卡驱动、Level Zero loader 和 OpenCL runtime |
+| WSL2 | `/dev/dxg` | `/usr/lib/wsl:/usr/lib/wsl:ro` | 需要 Windows 侧 Intel 显卡驱动，并在 WSL 中启用 GPU 支持 |
+
+节点容器必须能够枚举 Intel GPU。若管理端没有显示 Arc 卡，先检查节点日志中的 Level Zero/OpenCL 枚举结果，以及对应设备节点是否存在。架构在平台中显示为 `level_zero`，型号与 Xe2/Xe3、XMX、sub-group 等能力由采集器自动上报。
+
+### 推荐：导入 OpenVINO IR
+
+Qwen3.6 等模型应优先转换为 OpenVINO IR 后部署。IR 目录通常包含 `openvino_model.xml`、`openvino_model.bin` 以及 tokenizer/生成配置；平台按 `openvino` 格式识别，不会把同目录的 `.bin` 误判为 PyTorch 权重。
+
+在转换机上准备 OpenVINO 导出环境并执行：
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install "optimum-intel[openvino]"
+optimum-cli export openvino \
+  --model <model-id-or-local-model-dir> \
+  --weight-format int4 \
+  <output-dir>
+```
+
+具体模型是否支持该导出器、是否需要 `--trust-remote-code`，以 [OpenVINO 模型准备文档](https://docs.openvino.ai/2026/openvino-workflow-generative/genai-model-preparation.html) 和对应架构说明为准。将完整输出目录放入节点的模型目录，再在管理端选择该目录、`ovms` 引擎和 `openvino/model_server:2026.5.0-gpu` 镜像。
+
+### 可选：GGUF
+
+OVMS 2026.5 的 GGUF frontend 仅确认支持以下模型族：
+
+- DeepSeek-R1-Distill-Qwen 1.5B / 7B
+- Qwen2.5 Instruct 1.5B / 3B / 7B
+- Llama 3.1 8B Instruct
+- Llama 3.2 1B / 3B Instruct
+
+GGUF 部署必须在启动参数中提供 `--source_model <Hugging Face 仓库名>`；`--gguf_filename` 默认取模型文件名，分片模型应指向第一片。平台会拒绝未确认支持的模型族，避免下载或启动到最后一步才失败。Qwen3.6 等不在白名单内的模型请使用 OpenVINO IR，或显式使用经过验证的自定义镜像。
+
+### MTP 与投机解码
+
+模型目录包含 `openvino_mtp_model.xml` 时，可在启动参数中添加：
+
+```text
+--draft_model_path /data/models/<model-dir>
+```
+
+该目录必须与主模型一起挂载进容器。MTP 头的布局和兼容性以 OpenVINO/OVMS 对应版本文档为准；没有 MTP 头时不要添加此参数。
+
+### 容器权限与多卡边界
+
+当前 OVMS 容器使用特权模式，以便在不破坏 Manager↔Node 既有 `DeploySpec` 契约的前提下访问 Intel 渲染设备。特权容器权限较大，生产环境应限制节点访问，并在后续版本引入 `group_add` 后迁移为非特权模式。
+
+特权模式可能让容器看到节点上的全部 Intel GPU，而不能依赖 `--device` 完成严格的多卡隔离。在当前阶段，建议每个节点只分配一张 Arc GPU；多卡节点应先验证 Level Zero 的设备可见性，再用于生产调度。
+
 ## 1. 下载配置
 
 ```bash

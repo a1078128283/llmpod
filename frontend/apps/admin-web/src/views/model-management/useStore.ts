@@ -184,6 +184,7 @@ export const ENGINE_LABEL: Record<string, string> = {
   vllm: 'vLLM',
   sglang: 'SGLang',
   llamacpp: 'llama.cpp',
+  ovms: 'OVMS',
 }
 
 /** ISO8601 时间格式化为 YYYY-MM-DD HH:mm;空值显示 — */

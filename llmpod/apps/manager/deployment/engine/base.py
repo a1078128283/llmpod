@@ -142,6 +142,9 @@ class EngineAdapter(ABC):
     # 注册名（image_catalog 的引擎键）：由 engine 注册表在 get_adapter 时注入，子类不自行声明
     # ——两处各写一个字符串迟早漂移，而漂移的后果是镜像查不到（架构被静默剔出回落序）。
     engine_name: str = ""
+    # 引擎展示名（前端 Step1 下拉/确认页文案）。空 = 用注册键 capitalize() 兜底；
+    # 需要保留官方大小写的引擎（OVMS）必须显式声明，否则会渲染成 "Ovms"。
+    display_name: str = ""
     supported_formats: list[str] = []  # 权重格式：safetensors / gguf / ...
     supported_gpu_archs: list[str] = []  # 软件栈：nvidia / cann / cpu
     supported_categories: list[str] = []  # llm / embedding / rerank / image / stt / tts（= Model.model_type）
@@ -1024,6 +1027,42 @@ def rocm_device_config(instance: InstanceSpec) -> DeviceConfig:
         gpus=None,  # 唯一必须显式置 None 的项：DeviceConfig 默认 [] 表示「全部 GPU」
         privileged=True,
         extra_devices=["/dev/kfd:/dev/kfd:rwm"] + [f"{node}:{node}:rwm" for node in render_nodes],
+    )
+
+
+def intel_device_config(instance: InstanceSpec) -> DeviceConfig:
+    """Intel Arc（Level Zero）DeviceConfig（OVMS / llama.cpp 共用）。
+
+    直通 Intel 渲染设备；WSL2 额外挂载 Windows 驱动转发目录与 DRM 节点。
+
+    WSL2 必须**同时**直通 ``/dev/dxg`` 与 ``/dev/dri``：前者是 GPU-PV 转发通道，
+    后者是 Level Zero UMD 实际打开的 DRM render 节点。只挂 ``/dev/dxg`` 时
+    ``zeInit(ZE_INIT_FLAG_GPU_ONLY)`` 返回 ``UNINITIALIZED``，容器里只能枚举到 NPU
+    （实测）。
+
+    驱动挂载必须是**整个** ``/usr/lib/wsl``，不能只挂 ``lib`` 子目录：``libdxcore.so``
+    要靠同级的 ``drivers/``（Windows 侧 INF 映射）枚举 GPU，只挂 lib 时 loader 能加载、
+    依赖也齐全，但设备枚举为空，表现与「驱动没装」完全一致（实测）。
+
+    ``privileged``：``DeploySpec`` 是 ``extra="forbid"`` 的跨进程契约，没有 ``group_add``
+    字段；容器内进程要打开 ``root:render 660`` 的节点，只能靠特权兜底。代价是容器能看到
+    宿主全部设备（单卡机无实际影响）。
+    """
+    nodes = list(dict.fromkeys(instance.render_nodes or []))
+    if not nodes:
+        raise LLMPodValidationError(MISSING_RENDER_NODE_DETAIL)
+    if any(node not in ("/dev/dxg", "/dev/dri") and not node.startswith("/dev/dri/") for node in nodes):
+        raise LLMPodValidationError(f"Intel 卡收到非法渲染节点：{nodes}")
+    devices = list(nodes)
+    if "/dev/dxg" in devices and not any(
+        node == "/dev/dri" or node.startswith("/dev/dri/") for node in devices
+    ):
+        devices.append("/dev/dri")
+    return DeviceConfig(
+        gpus=None,  # 显式置 None：DeviceConfig 默认 [] 表示「全部 GPU」
+        driver_mounts=["/usr/lib/wsl:/usr/lib/wsl:ro"] if "/dev/dxg" in devices else [],
+        extra_devices=[f"{node}:{node}:rwm" for node in devices],
+        privileged=True,
     )
 
 

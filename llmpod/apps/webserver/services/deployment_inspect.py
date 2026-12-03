@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from llmpod.apps.manager.deployment import image_catalog, parallel, resource
 from llmpod.apps.manager.deployment.assess import assess_per_gpu, check_protected_overlap
 from llmpod.apps.manager.deployment.command import validate_command_for_topology
-from llmpod.apps.manager.deployment.engine import get_adapter
+from llmpod.apps.manager.deployment.engine import get_adapter, registered_engines
 from llmpod.apps.manager.deployment.engine.base import trust_remote_code_arg
 from llmpod.apps.manager.deployment.feasibility import (
     assess_feasibility,
@@ -276,6 +276,43 @@ async def _scope_node_source(db: AsyncSession, c: InspectState) -> None:
         c.fail(message)
 
 
+def _engine_arch_values(adapter) -> list[str]:
+    """引擎适配器声明的可部署卡架构（``offload_gpu_archs``，已排除 ``cpu`` 伪架构）。"""
+    return adapter.offload_gpu_archs()
+
+
+def _solve_gpu_archs(c: InspectState) -> list[str]:
+    """预检计入显存的卡架构集合。
+
+    显式指定引擎时按该引擎口径（只算它真能用的卡，如 llama.cpp 只认 nvidia）。
+
+    **未指定引擎**（添加模型页那种「这模型能不能部署」的预检）不能沿用推荐引擎的口径：
+    推荐引擎按模型族给（GGUF LLM → vllm），vllm 只声明 nvidia，于是 Intel Arc 的
+    ``level_zero`` 卡被整片过滤掉，报「可用 0.0 GB 显存」——假阴性，而实际上换 OVMS
+    就能上卡。此时口径应为「任一能服务该模型的引擎能用到的卡」。
+    """
+    if c.request.engine:
+        return _engine_arch_values(c.adapter)
+    model_format = str(getattr(c.model.format, "value", c.model.format) or "")
+    model_type = str(getattr(c.model.model_type, "value", c.model.model_type) or "")
+    archs: set[str] = set()
+    for name in registered_engines():
+        try:
+            adapter = get_adapter(name)
+        except Exception:  # 单个引擎装配失败不该让整次预检报错
+            log.exception("预检架构并集: 跳过装配失败的引擎 %s", name)
+            continue
+        formats = [str(getattr(f, "value", f)) for f in (adapter.supported_formats or [])]
+        if formats and model_format and model_format not in formats:
+            continue
+        cats = [str(getattr(t, "value", t)) for t in (adapter.supported_categories or [])]
+        if cats and model_type and model_type not in cats:
+            continue
+        archs.update(_engine_arch_values(adapter))
+    # 全落空（格式/类别元数据缺失导致无引擎匹配）时退回推荐引擎口径，保持旧行为
+    return sorted(archs) or _engine_arch_values(c.adapter)
+
+
 def _restrict_pool_to_copy_nodes(c: InspectState) -> None:
     """把可见节点池/卡池/CPU 资源收缩为持有副本的节点集合（调用前提 copy_nodes 非 None）。"""
     copies = c.copy_nodes or set()
@@ -325,6 +362,13 @@ def _prepare_baseline(c: InspectState) -> None:
     c.vram_per_gpu = c.recommendation.vram_per_gpu_gb
     # arch 试探顺序（adapter 唯一定义处）：tp 推导 / 目标 arch 解析 / 推荐选卡三处共用
     c.arch_order = adapter.arch_order
+    # 未指定引擎（添加模型页的「这模型能不能部署」预检）时，把「能服务该模型的其他引擎」
+    # 的架构补进试探序：否则 Intel Arc 的 level_zero 永远不在 vllm 的 nvidia 序里，
+    # 全平台被判装不下，而换 OVMS 明明能上卡。
+    if not c.request.engine:
+        for arch in _solve_gpu_archs(c):
+            if arch not in c.arch_order:
+                c.arch_order.append(arch)
     # tp 显式 = 用户原始 payload 带 tp（旧写法）或带 units（模板化写法自带 tp）。
     # 不能用 model_fields_set：归一化 validator 会回填全部形状键。集群推荐须知道它——
     # 显式 tp=1 时不能走「按某个 tp 装得下」的自动判（那是用户已否定的形状）。
@@ -415,7 +459,7 @@ async def _validate_config(db: AsyncSession, c: InspectState) -> None:
     # 评估与下方部署测算。无集群 / 缺元数据时两处都不需要。
     if c.cpu_lane_ok and c.cluster_id and model.size_gb and model.num_layers:
         c.node_resources = await collect_node_resources(
-            db, c.cluster_id, gpu_archs=adapter.offload_gpu_archs(), used_vram=c.realtime
+            db, c.cluster_id, gpu_archs=_solve_gpu_archs(c), used_vram=c.realtime
         )
     # 显式要求超上下文：引擎（vLLM）对「超过模型自带上限」是 config 期硬拒。这里只提示不拦——
     # 自带上限不含 rope_scaling 扩展，硬拦会误伤扩展过上下文的模型；真越界时引擎另有逃生门环境变量。
@@ -698,7 +742,7 @@ async def _solve_lane(db: AsyncSession, c: InspectState) -> None:
         c.node_resources,
         [cg for cg in c.cluster_gpus if cg.status == GpuStatus.ONLINE],
         get_orchestrator().ledger,
-        gpu_archs=adapter.offload_gpu_archs(),
+        gpu_archs=_solve_gpu_archs(c),
     )
     estimates = resource.lane_estimates(
         candidates,
@@ -766,11 +810,13 @@ async def _solve_lane(db: AsyncSession, c: InspectState) -> None:
             # ——卡被平台外进程占超 (1−util)×total 时，need 装得下池却装不下
             # reserve，单侧比较会给出「预检绿灯、create 报无可用卡」
             util = c.util
+            # 与候选池同一架构口径（未指定引擎时是能服务该模型的引擎并集）
+            solve_archs = _solve_gpu_archs(c)
             lane_gpus = [
                 cg
                 for cg in c.cluster_gpus
                 if cg.status == GpuStatus.ONLINE
-                and cg.arch in adapter.offload_gpu_archs()
+                and cg.arch in solve_archs
                 and (pinned_node is None or cg.node_id == pinned_node)
             ]
             fits = [

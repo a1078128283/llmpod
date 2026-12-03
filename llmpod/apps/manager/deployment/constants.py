@@ -301,16 +301,16 @@ RETRY_EXHAUSTED_MESSAGE = "部署异常终止（已达最大重试次数）"
 
 # 缺渲染节点的唯一文案：引擎侧 fail-closed（部署期）与预检灰化（选卡期）共用。
 # 两处说法漂移会让用户以为是两件事——预检说「等上报」、部署时说别的，就会去改配置。
-MISSING_RENDER_NODE_DETAIL = "该 AMD 卡缺少渲染节点信息，请等待节点重新上报（节点需运行新版采集器）"
+MISSING_RENDER_NODE_DETAIL = "该显卡缺少渲染节点信息，请等待节点重新上报（节点需运行新版采集器）"
 
 
 def is_missing_render_node(gpu) -> bool:
-    """AMD 卡缺渲染设备节点判定（arch=rocm 且 render_node 为空）的唯一定义处。
+    """AMD/Intel 卡缺渲染设备节点判定（arch in {rocm, level_zero}）的唯一定义处。
 
     预检灰化、手选断言、调度 Filter 链、编排器盖章共用，勿手写副本。
     引擎侧 fail-closed 判的是实例 render_nodes 列表（派生值），不引用本函数。
     """
-    return getattr(gpu, "arch", "") == "rocm" and not getattr(gpu, "render_node", None)
+    return getattr(gpu, "arch", "") in {"rocm", "level_zero"} and not getattr(gpu, "render_node", None)
 
 
 def runtime_restart_backoff_sec(trailing_failures: int) -> float:
