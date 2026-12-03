@@ -150,6 +150,7 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 - **调度**：节点注册与卡名上报、部署预检的架构并集与显存/内存池计算、引擎与镜像目录下发
 - **展示**：前端引擎（OpenVINO GenAI、llama.cpp）与 Intel / Level Zero 卡型展示
 - **容器直通**：同时直通 `/dev/dxg` 与 `/dev/dri`、挂载整个 `/usr/lib/wsl` 后 `zeInit(1)=0`；只挂 `/usr/lib/wsl/lib` 会退到 `0x78000001`
+- **NPU 枚举**：WSL2 下可枚举 `Intel(R) AI Boost`（`0xB03E`，Level Zero `type=5`），节点上报 `arch=npu`、**无独立显存**；NPU 推理尚未验证
 - **旁证**：同一套 Level Zero 栈上实测 INT8 121 TOPS（XMX，约为纸面 122.88 TOPS 的 98%），说明硬件与运行时本身正常
 
 ### 未验证（视为未知）

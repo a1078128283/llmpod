@@ -56,8 +56,11 @@ _INTEL_DEVICE_PATTERNS = ("dri/card*", "dri/renderD*")
 _DRM_CLASS_DIR = Path("/sys/class/drm")
 
 # ---- Level Zero 常量（与 inferzero zero/ze_min.h 同口径）----
+_ZE_INIT_FLAG_ALL = 0
 _ZE_INIT_FLAG_GPU_ONLY = 1
+_ZE_INIT_FLAG_VPU_ONLY = 2  # Intel NPU 在 Level Zero 里归 VPU
 _ZE_DEVICE_TYPE_GPU = 1
+_ZE_DEVICE_TYPE_VPU = 5  # Intel(R) AI Boost（0xB03E）实测 type=5
 _ZE_STYPE_DEVICE_PROPERTIES = 0x3
 _ZE_STYPE_DEVICE_MEMORY_PROPERTIES = 0x5
 _ZE_RESULT_SUCCESS = 0
@@ -180,6 +183,51 @@ class _ze_device_memory_properties_t(ctypes.Structure):
     ]
 
 
+# zeInit 每进程只生效一次，且「先到先得」：实测先 zeInit(1) 后 zeInit(2) 只能枚举到
+# GPU，反过来只能枚举到 NPU；先 zeInit(0) 则两类设备都在，后续带 flag 的调用不会缩窄
+# （但仍返回成功）。所以 GPU 与 NPU 采集器共用本函数做一次全设备初始化，再各自按
+# device.type 过滤——否则 REGISTRY 的先后会决定哪类设备"消失"。
+_ze_initialized = False
+
+
+def _ze_init(lib: ctypes.CDLL) -> bool:
+    """进程级只调一次 zeInit(0)，成功后续调用直接返回 True。"""
+    global _ze_initialized
+    if _ze_initialized:
+        return True
+    try:
+        if lib.zeInit(_ZE_INIT_FLAG_ALL) != _ZE_RESULT_SUCCESS:
+            return False
+    except AttributeError:
+        return False
+    _ze_initialized = True
+    return True
+
+
+# WSL2 的 NPU 驱动库由宿主映射进容器，但容器 ldconfig 通常不含 /usr/lib/wsl/lib，
+# loader 按 soname 找不到它：实测容器内 zeInit(2)=0x78000001（宿主是 0），
+# 而 LD_LIBRARY_PATH=/usr/lib/wsl/lib 或预先 RTLD_GLOBAL 加载该库后即可枚举 AI Boost。
+# 预载必须在第一次 zeInit 之前（见 _ze_init 的「先到先得」），所以放在 ZeRuntime 构造里。
+_WSL_NPU_LIBS = (
+    Path("/usr/lib/wsl/lib/libze_intel_npu.so.1"),
+    Path("/usr/lib/x86_64-linux-gnu/libze_intel_npu.so.1"),
+)
+
+
+def _preload_wsl_npu_driver() -> None:
+    """在 WSL 容器中预载 NPU 驱动，让随后的 zeInit(0) 同时看到 GPU 与 NPU。"""
+    if _IS_WINDOWS or not is_wsl():
+        return
+    for path in _WSL_NPU_LIBS:
+        if not path.exists():
+            continue
+        try:
+            ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
+            return
+        except OSError as e:
+            log.debug("preload %s failed: %s", path, e)
+
+
 class ZeRuntime:
     """Level Zero 动态加载器 + 设备枚举（ctypes，无 SDK 依赖）。
 
@@ -193,6 +241,7 @@ class ZeRuntime:
     def __init__(self) -> None:
         self.lib: ctypes.CDLL | None = None
         self.loaded_as: str = ""
+        _preload_wsl_npu_driver()
         for name in self._LIB_NAMES:
             try:
                 self.lib = ctypes.CDLL(name)
@@ -204,8 +253,13 @@ class ZeRuntime:
     def available(self) -> bool:
         return self.lib is not None
 
-    def devices(self) -> list[_ZeDevice]:
-        """枚举所有 Level Zero GPU 设备（``zeInit(1)`` 排除 NPU/MCA）。
+    def devices(self, device_type: int = _ZE_DEVICE_TYPE_GPU) -> list[_ZeDevice]:
+        """枚举指定类型的 Intel Level Zero 设备。
+
+        Args:
+            device_type: ``1`` = GPU（默认，Arc B390 等），``5`` = VPU/NPU
+                （Intel AI Boost）。初始化统一走 :func:`_ze_init`（全设备一次），
+                这里只按类型过滤，两个采集器同进程也互不遮蔽。
 
         Returns:
             ``_ZeDevice`` 列表；loader 缺失、初始化失败或无设备时返回空表。
@@ -216,9 +270,9 @@ class ZeRuntime:
         try:
             lib.zeInit.argtypes = [ctypes.c_uint32]
             lib.zeInit.restype = ctypes.c_int
-            if lib.zeInit(_ZE_INIT_FLAG_GPU_ONLY) != _ZE_RESULT_SUCCESS:
-                return []
         except AttributeError:
+            return []
+        if not _ze_init(lib):
             return []
 
         lib.zeDriverGet.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
@@ -254,10 +308,10 @@ class ZeRuntime:
                 props.stype = _ZE_STYPE_DEVICE_PROPERTIES
                 if lib.zeDeviceGetProperties(h, ctypes.byref(props)) != _ZE_RESULT_SUCCESS:
                     continue
-                if props.type != _ZE_DEVICE_TYPE_GPU:
+                if props.type != device_type:
                     continue
-                # Level Zero 可以由其他厂商实现；这里只收 Intel GPU，避免把
-                # 非 Intel 设备错误标成 level_zero 后送去 OVMS 容器。
+                # Level Zero 可以由其他厂商实现；这里只收 Intel 设备，避免把
+                # 非 Intel 卡错误标成 level_zero/npu 后送去 OVMS 容器。
                 if props.vendorId != _CL_INTEL_VENDOR_ID:
                     continue
                 nmem = ctypes.c_uint32(1)
@@ -664,3 +718,59 @@ class IntelCollector(GpuCollectorBase):
             used_vram_gb=0.0,
             utilization=0.0,
         )
+
+
+class IntelNpuCollector(GpuCollectorBase):
+    """Intel NPU（AI Boost）采集器：Level Zero VPU 路径。
+
+    WSL2 实测 ``zeInit(2)`` 能拿到 ``Intel(R) AI Boost``（type=5 / 0xB03E），
+    且 guest 里**没有** ``/dev/accel``——NPU 走的不是 DRM render 节点，所以
+    ``render_node`` 留空，也不套用 GPU 的 sysfs/PCI 闸门。
+
+    与 :class:`IntelCollector` 共用进程级 ``zeInit(0)``（见 :func:`_ze_init`），
+    这里只按 ``device.type == 5`` 过滤：两个采集器同时注册时谁先谁后都能拿到
+    自己的设备。NPU 没有独立显存，``total_vram_gb`` 恒 0，容量折算交给调度侧。
+    """
+
+    vendor = "intel"
+    # 软件栈名：单独一档，避免 NPU 被镜像目录当成 level_zero 的 GPU 匹配
+    arch = "npu"
+
+    def probe_available(self) -> bool:
+        """只认 Level Zero 枚举到的 NPU，不做设备节点/PCI 猜测。"""
+        ze = ZeRuntime()
+        try:
+            if ze.available() and ze.devices(_ZE_DEVICE_TYPE_VPU):
+                return True
+        except Exception as e:  # noqa: BLE001 - 异常驱动可能从 ctypes 抛出任意异常
+            log.warning("Intel NPU enumeration failed: %s", e)
+        log.debug("no Intel NPU enumerated via Level Zero")
+        return False
+
+    def collect(self) -> list[GpuInfo]:
+        """把 Level Zero 的 VPU 设备组装成 ``GpuInfo``（无独立显存）。"""
+        ze = ZeRuntime()
+        if not ze.available():
+            return []
+        out: list[GpuInfo] = []
+        for i, zd in enumerate(ze.devices(_ZE_DEVICE_TYPE_VPU)):
+            did = zd.device_id
+            name = zd.name or f"Intel NPU 0x{did:04X}"
+            # NPU 的 slices/subslices 不是 GPU 那套拓扑，乘积（18）没有语义；
+            # 用 Level Zero 原样的 numEUsPerSubslice（实测 6）作为能力标记。
+            eus = int(zd.props.numEUsPerSubslice) or 6
+            out.append(
+                GpuInfo(
+                    uuid=f"intel-npu-{did:04x}-{i}",
+                    index=i,
+                    name=name,
+                    vendor=self.vendor,
+                    arch=self.arch,
+                    soc_model=f"AI-Boost|dev=0x{did:04X}|eu={eus}",
+                    total_vram_gb=0.0,
+                    used_vram_gb=0.0,
+                    utilization=0.0,
+                    sm_clock_mhz=zd.clock_mhz,
+                )
+            )
+        return out
