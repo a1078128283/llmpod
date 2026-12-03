@@ -3,6 +3,10 @@
 本文以当前机器只有 **WSL2 + Docker** 为前提，目标是让 llmpod 的 Intel 采集器
 识别 Arc B390 / B580 / Xe2 / Xe3。原生 DRM 路径放在文末备查。
 
+> 本文的结论只在 **Intel Arc B390 + WSL2 + Ubuntu 24.04 + Windows 驱动
+> `32.0.101.9033`** 这一套环境上验证过，显卡样本仅此一种。其他型号、其他驱动/
+> 运行时版本、原生 Linux 节点均未验证，详见 [README 的「Intel Arc 验证范围」](../../README.md#intel-arc-验证范围)。
+
 ## 1. WSL2 前置条件（当前机器的关键项）
 
 WSL2 里没有 Linux 内核 GPU 驱动：Windows 宿主驱动持有 GPU，通过 `/dev/dxg`
@@ -76,12 +80,14 @@ driver=xe
 ## 3. Intel 用户态运行库
 
 Ubuntu 24.04 仓库里的 `intel-opencl-icd` / `libze-intel-gpu1` 是 2024 年的
-23.43 版本，不支持 Xe3。使用 Intel 当前推荐的 PPA：
+23.43 版本，不支持 Xe3。用 **Intel 官方 GPU 仓库**（`libze-intel-gpu1 >= 25.18`）：
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y software-properties-common
-sudo add-apt-repository -y ppa:kobuk-team/intel-graphics
+wget -qO - https://repositories.intel.com/gpu/intel-graphics.key | \
+  sudo gpg --yes --dearmor -o /usr/share/keyrings/intel-graphics.gpg
+echo "deb [arch=amd64,i386 signed-by=/usr/share/keyrings/intel-graphics.gpg] \
+https://repositories.intel.com/gpu/ubuntu noble unified" | \
+  sudo tee /etc/apt/sources.list.d/intel-gpu-noble.list
 sudo apt-get update
 sudo apt-get install -y \
   intel-opencl-icd \
@@ -92,6 +98,10 @@ sudo apt-get install -y \
   ocl-icd-libopencl1 \
   clinfo
 ```
+
+注意 `ppa:kobuk-team/intel-graphics` 的 `26.40`（`libze_intel_gpu.so.1.18.40196`、
+loader `1.34`）在本机 WSL 下 `clinfo` 只出 `Number of platforms 0`，
+容器内同样起不来，因此统一用官方仓库的 `25.18`，与宿主版本保持一致。
 
 安装后确认文件存在：
 

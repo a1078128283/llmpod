@@ -89,11 +89,11 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 | --- | --- | --- |
 | vLLM | NVIDIA GPU、Ascend NPU | 单机部署；NVIDIA 环境支持多机部署 |
 | SGLang | NVIDIA GPU | 单机及多机部署 |
-| llama.cpp | NVIDIA GPU、CPU | GGUF 模型的单机 GPU 或纯 CPU 推理 |
+| llama.cpp | NVIDIA GPU、Intel Arc GPU、CPU | GGUF 模型的单机 GPU 或纯 CPU 推理 |
 | OpenVINO GenAI | Intel Arc GPU（Level Zero） | 由 OVMS 承载的 OpenVINO IR 推理；GGUF 支持 OVMS 官方列出的模型族，单机部署 |
 | MindIE | Ascend NPU（310P 系列） | 昇腾官方推理引擎，对话模型的单机部署 |
 
-支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群中分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。Intel Arc 的节点准备、OpenVINO IR 导出与 OVMS 部署见[部署指南](docs/usage/deployment.md#intel-arclevel-zero--ovms)。
+支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群中分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。Intel Arc 的节点准备、OpenVINO IR 导出与 OVMS 部署见[部署指南](docs/usage/deployment.md#intel-arclevel-zero--ovms)；验证过的环境、显卡样本与已知限制见[Intel Arc 验证范围](#intel-arc-验证范围)。
 
 ### 统一 API 网关与服务发布
 
@@ -120,6 +120,60 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 - **对话调试**：内置 Playground，支持多轮对话、流式输出，以及系统提示词、采样参数和输出长度调整。
 - **模型切换**：选择已发布的对话模型测试效果；租户可使用自己的 API Key 验证实际访问权限和调用情况。
 - **推理展示**：展示模型返回的回答与思考内容；具备视觉能力的模型可进行图文输入测试，具体能力取决于模型与引擎。
+
+## Intel Arc 验证范围
+
+> **Intel Arc 支持只在一套环境上验证过，显卡样本只有 Intel Arc B390 一种。** 下表中没有出现的显卡型号、驱动版本、发行版和部署方式**均未验证**，行为未知，不承诺可用。
+
+### 唯一验证环境
+
+| 项 | 验证值 |
+| --- | --- |
+| 设备 | 红米 BookPro 2026 14 英寸，只有核显 |
+| 显卡 | Intel Arc B390（Panther Lake / Xe3-LPG，96 EU，device ID `0xB080`） |
+| 显存 | Level Zero 上报 25.36 GiB，是 Windows 物理内存共享，不是独立显存 |
+| 宿主 | Windows 11 `26300`；WSL `3.0.5.0`，内核 `6.18.58.1-1-microsoft-standard-WSL2` |
+| 发行版 | Ubuntu 24.04.5 LTS |
+| Windows 驱动 | `32.0.101.9033`（Intel 的 WSL2 验证基线是 `101.9030`） |
+| guest 计算栈 | Intel 官方 GPU 仓库：`libze-intel-gpu1 25.18.33578.15`、`libze1 1.21.9`、`intel-opencl-icd 25.18.33578` |
+| 容器 | Docker 29.8.2；节点镜像由 `docker/Dockerfile.ubuntu-intel` 构建，运行时版本与宿主一致 |
+
+GPU 是否可用的判据是**单独进程只调用 `zeInit(1)` 返回 `0`**，不是 `clinfo` 有没有平台：
+
+```bash
+python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1)))"   # 期望 0x0
+```
+
+### 已验证的能力
+
+- **采集**：宿主与节点容器内都能枚举到 B390，上报 `arch=level_zero`、`soc_model` 含 `Xe3`、`xmx=1`、`sg8=0`、`eus=96`、`total_vram_gb=25.36`、`driver_version=25.18.33578`，WSL 下 `render_node=/dev/dxg`
+- **调度**：节点注册与卡名上报、部署预检的架构并集与显存/内存池计算、引擎与镜像目录下发
+- **展示**：前端引擎（OpenVINO GenAI、llama.cpp）与 Intel / Level Zero 卡型展示
+- **容器直通**：同时直通 `/dev/dxg` 与 `/dev/dri`、挂载整个 `/usr/lib/wsl` 后 `zeInit(1)=0`；只挂 `/usr/lib/wsl/lib` 会退到 `0x78000001`
+- **旁证**：同一套 Level Zero 栈上实测 INT8 121 TOPS（XMX，约为纸面 122.88 TOPS 的 98%），说明硬件与运行时本身正常
+
+### 未验证（视为未知）
+
+- **其他显卡**：Arc B580、Arc A 系列独显、Core Ultra 100V / 200V（Xe2）、其他 Xe3 型号，以及多卡、多节点、异构集群
+- **原生 Linux 节点**：`xe` 内核 + `/dev/dri/renderD*` 这条路径只在代码和文档里写过，没有在真机上跑过
+- **端到端推理**：OVMS / llama.cpp 的 Intel 镜像在本机只验证了镜像选择与启动参数链路；OVMS 的 GGUF 白名单外模型会被提前拦下（需转 OpenVINO IR），IR 推理与 `server-intel` 的实际 token 输出都未实测
+- **版本组合**：kobuk PPA 的 `26.40` UMD 在 WSL 下 OpenCL 起不来（已实测失败）；Windows 驱动高于 `9033`、guest 运行时高于 `25.18` 的组合未测
+- **大模型**：WSL 内可分配内存不足，35B 级（22.66 GB 权重）放不下，容器路线只适合 9B 及以下
+
+### 环境限制
+
+写这部分代码、或在别的机器上复现时，必须满足下面这些前提，否则采集器只会降级到 sysfs，拿不到驱动版本、XMX、sub-group 等字段：
+
+- **目标系统必须是 Linux**：原生 Linux，或 WSL2 的 Linux guest。节点进程本身不跑 Windows，Windows 只提供宿主驱动
+- **WSL2 不能用内核驱动判断 GPU**：guest 没有 `i915` / `xe`，GPU 由 Windows 驱动持有并经 `/dev/dxg` 转发；`/dev/dri/card0` 是 faux_driver，但 `renderD*` 是 UMD 真正打开的节点，必须一起给它
+- **guest 运行时必须 >= 25.18**（含 `xe3_core`，`libze1 >= 1.18`）：Ubuntu 24.04 自带的 `23.43` 早于 Panther Lake，设备表里没有 B390
+- **权限**：`/dev/dri/renderD*` 是 `root:render 660`，普通用户要在 `render` 组；容器要么 `--group-add render`，要么 privileged
+- **容器镜像必须自带 Intel 运行时**：官方 Debian slim 节点镜像不带，容器内只能走 sysfs 降级；需要完整字段就用 `docker/Dockerfile.ubuntu-intel`
+- **WSL 容器要挂整个 `/usr/lib/wsl`**：该目录同时含 `lib/` 与 `drivers/`，只挂 `lib/` 时 `libdxcore.so` 找不到驱动映射，枚举不到 GPU
+- **显存语义**：核显的「显存」是共享内存，`total_vram_gb` 上报的是 Windows 物理内存总量；真正能分配多少受 WSL VM 内存上限约束（默认 15 GB），预检通过不等于装得下
+- **代码约束**：`DeploySpec` 目前 `extra=forbid`，设备直通通过 `privileged=True` 加 `driver_mounts` 表达，新增设备不要往 `extra` 里塞字段
+
+详细排障步骤、驱动与运行时安装见 [WSL2 / Docker 下检测 Intel Arc](docs/usage/intel-arc-linux.md)。
 
 ## 快速开始
 
