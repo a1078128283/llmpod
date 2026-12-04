@@ -180,7 +180,7 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 
 | 项 | 结论 |
 | --- | --- |
-| 采集 | 节点上报 `arch=npu`、`soc_model=AI-Boost\|dev=0xB03E\|eu=6`、`total_vram_gb=0`；与 GPU 共用一次 `zeInit(0)`，按 `device.type` 分流（1=GPU、5=NPU），不依赖采集器注册顺序 |
+| 采集 | 节点上报 `arch=npu`、`soc_model` 含 `AI-Boost` / `dev=0xB03E` / `eu=6`、`total_vram_gb=0`；与 GPU 共用一次 `zeInit(0)`，按 `device.type` 分流（1=GPU、5=NPU），不依赖采集器注册顺序 |
 | 容量 | 无独立显存，按节点内存 × 90% 折算（本机 15.39 → 13.85 GB）；显存预留同步扣节点内存账本，避免与 CPU 部署双记 |
 | 部署 | OVMS 可用 `--target_device NPU` 部署 OpenVINO IR（镜像 `openvino/model_server:2026.5.0-gpu`，`-gpu` 标签才带 NPU 插件）；GGUF 会被拦下 |
 | 设备路径 | WSL2 无 `/dev/accel`，走 Level Zero VPU，容器整目录挂 `/usr/lib/wsl` 并预载 `libze_intel_npu.so.1`；原生 Linux 需 `intel_vpu` 内核驱动暴露 `/dev/accel/accel0` 并直通 |
