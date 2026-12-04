@@ -8,6 +8,19 @@ export type GpuStatus = 'online' | 'stale' | 'offline'
 export const GPU_ARCH_LABELS: Record<string, string> = {
   level_zero: 'Level Zero / Intel Arc',
   vulkan: 'Vulkan / Intel Arc',
+  npu: 'Intel NPU（AI Boost）',
+}
+
+/** 无独立显存、共用系统内存的设备（核显 / NPU）：显示口径与独显不同。 */
+export function isSharedMemoryGpu(arch: string | null | undefined): boolean {
+  const a = (arch ?? '').trim().toLowerCase()
+  return a === 'npu' || a === 'level_zero' || a === 'vulkan'
+}
+
+/** 采集器没有利用率/温度数据源的架构：显示 — 而不是 0% 假值。 */
+export function lacksLiveGpuMetrics(arch: string | null | undefined): boolean {
+  const a = (arch ?? '').trim().toLowerCase()
+  return a === 'npu' || a === 'level_zero'
 }
 
 /** 将后端 arch 原值转换为面向用户的展示文案。 */

@@ -69,7 +69,7 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 
 - **节点接入**：通过管理端生成接入命令，统一管理集群与计算节点，查看在线状态和资源信息；接入命令内置 NVIDIA 驱动检测与安装引导、Docker 环境检查。支持 ARM64（aarch64）节点接入。
 - **节点运维**：管理端可对节点容器下发版本升级（落后节点在列表中标记，可一键升级）；离线报废的节点支持连同其上部署一并强制移除。
-- **设备监控**：支持 NVIDIA GPU、Ascend NPU、Intel Arc GPU 探测与监控，查看显存、利用率、温度等设备指标，以及节点 CPU、内存和磁盘状态。Intel Arc 通过 Level Zero + OpenCL 识别架构与推理能力，原生 Linux 与 WSL2 均可作为节点。
+- **设备监控**：支持 NVIDIA GPU、Ascend NPU、Intel Arc GPU 与 Intel NPU（AI Boost）探测与监控，查看显存、利用率、温度等设备指标，以及节点 CPU、内存和磁盘状态。Intel Arc 通过 Level Zero + OpenCL 识别架构与推理能力，原生 Linux 与 WSL2 均可作为节点。
 - **资源拓扑**：展示集群、节点、设备与模型部署之间的关系，结合资源占用选择部署位置。
 
 ### 模型导入与部署
@@ -90,10 +90,10 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 | vLLM | NVIDIA GPU、Ascend NPU | 单机部署；NVIDIA 环境支持多机部署 |
 | SGLang | NVIDIA GPU | 单机及多机部署 |
 | llama.cpp | NVIDIA GPU、Intel Arc GPU、CPU | GGUF 模型的单机 GPU 或纯 CPU 推理 |
-| OpenVINO GenAI | Intel Arc GPU（Level Zero） | 由 OVMS 承载的 OpenVINO IR 推理；GGUF 支持 OVMS 官方列出的模型族，单机部署 |
+| OpenVINO GenAI | Intel Arc GPU（Level Zero）、Intel NPU（AI Boost） | 由 OVMS 承载的 OpenVINO IR 推理；GGUF 支持 OVMS 官方列出的模型族，单机部署 |
 | MindIE | Ascend NPU（310P 系列） | 昇腾官方推理引擎，对话模型的单机部署 |
 
-支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群中分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。Intel Arc 的节点准备、OpenVINO IR 导出与 OVMS 部署见[部署指南](docs/usage/deployment.md#intel-arclevel-zero--ovms)；验证过的环境、显卡样本与已知限制见[Intel Arc 验证范围](#intel-arc-验证范围)。
+支持单机多卡部署，提供按引擎、硬件架构和版本选择的推理镜像目录。跨机部署会校验各节点 CPU 架构一致，避免在 amd64 与 arm64 混编的集群中分发不兼容的实例。具体可用的模型、并行方式及设备组合取决于所选镜像、驱动和运行环境。Intel Arc 的节点准备、OpenVINO IR 导出与 OVMS 部署见[部署指南](docs/usage/deployment.md#intel-arclevel-zero--ovms)，Intel NPU 的节点准备与 IR 部署见 [Intel NPU 使用说明](docs/usage/intel-npu.md)；验证过的环境、硬件样本与已知限制见[Intel Arc 与 NPU 验证范围](#intel-arc-与-npu-验证范围)。
 
 ### 统一 API 网关与服务发布
 
@@ -121,9 +121,9 @@ LLMPod 帮助个人、团队和企业将自有算力上的模型交付为可用�
 - **模型切换**：选择已发布的对话模型测试效果；租户可使用自己的 API Key 验证实际访问权限和调用情况。
 - **推理展示**：展示模型返回的回答与思考内容；具备视觉能力的模型可进行图文输入测试，具体能力取决于模型与引擎。
 
-## Intel Arc 验证范围
+## Intel Arc 与 NPU 验证范围
 
-> **Intel Arc 支持只在一套环境上验证过，显卡样本只有 Intel Arc B390 一种。** 下表中没有出现的显卡型号、驱动版本、发行版和部署方式**均未验证**，行为未知，不承诺可用。
+> **Intel 支持只在一套环境上验证过，硬件样本只有 Intel Arc B390 核显和同芯片的 Intel NPU（AI Boost）。** 下表中没有出现的显卡型号、驱动版本、发行版和部署方式**均未验证**，行为未知，不承诺可用。
 
 ### 唯一验证环境
 
@@ -150,14 +150,14 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 - **调度**：节点注册与卡名上报、部署预检的架构并集与显存/内存池计算、引擎与镜像目录下发
 - **展示**：前端引擎（OpenVINO GenAI、llama.cpp）与 Intel / Level Zero 卡型展示
 - **容器直通**：同时直通 `/dev/dxg` 与 `/dev/dri`、挂载整个 `/usr/lib/wsl` 后 `zeInit(1)=0`；只挂 `/usr/lib/wsl/lib` 会退到 `0x78000001`
-- **NPU 枚举**：WSL2 下可枚举 `Intel(R) AI Boost`（`0xB03E`，Level Zero `type=5`），节点上报 `arch=npu`、**无独立显存**；NPU 推理尚未验证
+- **NPU**：WSL2 下可枚举 `Intel(R) AI Boost`（`0xB03E`，Level Zero `type=5`），节点上报 `arch=npu`、**无独立显存**；OVMS `--target_device NPU` 加载 ResNet50-INT8 IR 并返回推理结果，与 GPU 混部同时运行正常（详见下方 [Intel NPU](#intel-npuai-boost)）
 - **旁证**：同一套 Level Zero 栈上实测 INT8 121 TOPS（XMX，约为纸面 122.88 TOPS 的 98%），说明硬件与运行时本身正常
 
 ### 未验证（视为未知）
 
 - **其他显卡**：Arc B580、Arc A 系列独显、Core Ultra 100V / 200V（Xe2）、其他 Xe3 型号，以及多卡、多节点、异构集群
 - **原生 Linux 节点**：`xe` 内核 + `/dev/dri/renderD*` 这条路径只在代码和文档里写过，没有在真机上跑过
-- **端到端推理**：OVMS / llama.cpp 的 Intel 镜像在本机只验证了镜像选择与启动参数链路；OVMS 的 GGUF 白名单外模型会被提前拦下（需转 OpenVINO IR），IR 推理与 `server-intel` 的实际 token 输出都未实测
+- **端到端推理**：Intel 上的分类模型 IR 推理（ResNet50-INT8，NPU 与 GPU）已实测；**LLM 对话的 token 输出未实测**——OVMS 的 GGUF 白名单外模型会被提前拦下（需转 OpenVINO IR），`server-intel` 的文本生成结果也还没有证据
 - **版本组合**：kobuk PPA 的 `26.40` UMD 在 WSL 下 OpenCL 起不来（已实测失败）；Windows 驱动高于 `9033`、guest 运行时高于 `25.18` 的组合未测
 - **大模型**：WSL 内可分配内存不足，35B 级（22.66 GB 权重）放不下，容器路线只适合 9B 及以下
 
@@ -173,6 +173,24 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 - **WSL 容器要挂整个 `/usr/lib/wsl`**：该目录同时含 `lib/` 与 `drivers/`，只挂 `lib/` 时 `libdxcore.so` 找不到驱动映射，枚举不到 GPU
 - **显存语义**：核显的「显存」是共享内存，`total_vram_gb` 上报的是 Windows 物理内存总量；平台按 `min(共享堆, 节点内存 × 90%)` 折算成可分配容量（本机 25.36 → 13.85 GB），预检、账本、调度统一用这个值。它仍是估算，预检通过不等于一定装得下
 - **代码约束**：`DeploySpec` 目前 `extra=forbid`，设备直通通过 `privileged=True` 加 `driver_mounts` 表达，新增设备不要往 `extra` 里塞字段
+
+### Intel NPU（AI Boost）
+
+同一套 Level Zero 栈上验证了 NPU 的**枚举与推理**：`zeInit(0)` 下能列出 `Intel(R) AI Boost`（`type=5`、device ID `0xB03E`、6 EU）；OVMS `--target_device NPU` 能加载 ResNet50-INT8 IR 并返回推理结果。这是这台机器上唯一验证过的 NPU 样本，其余型号（如 Core Ultra 200V 的 NPU）**未验证**。
+
+| 项 | 结论 |
+| --- | --- |
+| 采集 | 节点上报 `arch=npu`、`soc_model=AI-Boost\|dev=0xB03E\|eu=6`、`total_vram_gb=0`；与 GPU 共用一次 `zeInit(0)`，按 `device.type` 分流（1=GPU、5=NPU），不依赖采集器注册顺序 |
+| 容量 | 无独立显存，按节点内存 × 90% 折算（本机 15.39 → 13.85 GB）；显存预留同步扣节点内存账本，避免与 CPU 部署双记 |
+| 部署 | OVMS 可用 `--target_device NPU` 部署 OpenVINO IR（镜像 `openvino/model_server:2026.5.0-gpu`，`-gpu` 标签才带 NPU 插件）；GGUF 会被拦下 |
+| 设备路径 | WSL2 无 `/dev/accel`，走 Level Zero VPU，容器整目录挂 `/usr/lib/wsl` 并预载 `libze_intel_npu.so.1`；原生 Linux 需 `intel_vpu` 内核驱动暴露 `/dev/accel/accel0` 并直通 |
+| 推理实测 | ResNet50-INT8 IR 在 NPU 上加载成功（日志 `Loading model ... with target device: NPU`、`Plugin config for device: NPU`、NPU 编译器库已加载），KServe v2 infer 返回 HTTP 200 / `[1,1000]` FP32；与 GPU 上的同一模型 Top-1 一致（均为 499） |
+| 混部实测 | NPU 与 GPU 两个 OVMS 容器同时运行、各自推理均返回 200，未互相抢占 |
+| 未验证 | 大模型 / LLM 文本生成在 NPU 上的吞吐、其他 NPU 型号、原生 Linux `/dev/accel` 路径 |
+
+> WSL2 下 NPU 的驱动库在 `/usr/lib/wsl/lib/libze_intel_npu.so.1`，容器 ldconfig 不含该目录，采集器会在首次 `zeInit` 前预载它；镜像/运行时版本不同这一步可能失效。
+
+NPU 节点准备、容量口径、OVMS IR 部署与设备直通见 [Intel NPU 使用说明](docs/usage/intel-npu.md)。
 
 详细排障步骤、驱动与运行时安装见 [WSL2 / Docker 下检测 Intel Arc](docs/usage/intel-arc-linux.md)。
 

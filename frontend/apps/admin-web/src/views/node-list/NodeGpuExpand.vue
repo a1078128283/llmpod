@@ -6,6 +6,7 @@ import {
   formatPercent,
   gpuStatusMap,
   isSharedGpu,
+  lacksLiveGpuMetrics,
   progressColor,
   type GpuData,
   type GpuRuntime,
@@ -27,6 +28,11 @@ defineProps<{ gpus: GpuData[] }>()
 /** 单卡厂商品牌图标或通用芯片图标 */
 function iconOf(g: GpuData) {
   return gpuBrandIcon(g.name, g.arch) ?? HardwareChipOutline
+}
+
+/** Intel GPU/NPU 采集器没有利用率数据源,恒 0 不是真实值,显示 — */
+function hasLiveMetrics(g: GpuData): boolean {
+  return !lacksLiveGpuMetrics([g])
 }
 
 /** 利用率列悬浮摘要:核心/显存利用率 + 温度 */
@@ -112,7 +118,7 @@ function vramPercent(rt: GpuRuntime, total: number): number {
       <span v-else class="tabular-nums whitespace-nowrap">{{ g.total_vram_gb }}GB</span>
       <!-- 利用率:核心利用率 + 迷你进度条,文字在上/条在下与主表格用量列结构一致,悬浮交代显存利用率/温度;离线渲染 — -->
       <span
-        v-if="g.arch === 'level_zero'"
+        v-if="!hasLiveMetrics(g)"
         class="text-secondary"
         title="Intel Level Zero 采集器无利用率数据源，恒 0 不是真实值"
         >—</span

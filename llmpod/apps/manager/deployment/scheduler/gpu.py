@@ -25,7 +25,7 @@ from llmpod.apps.manager.deployment.scheduler.pipeline import (
     EngineRequest,
     place_engine,
 )
-from llmpod.apps.manager.deployment.capacity import usable_vram_gb
+from llmpod.apps.manager.deployment.capacity import is_system_memory_device, usable_vram_gb
 from llmpod.apps.manager.deployment.constants import MISSING_RENDER_NODE_DETAIL, is_missing_render_node
 from llmpod.config.constants import GpuStatus
 from llmpod.apps.manager.deployment.resource_ledger import (
@@ -936,11 +936,13 @@ class GpuScheduler:
                 for g in cards:
                     reserve_gb = card_reserve(g, vram_percent)
                     capacity_gb = usable_vram_gb(g)
+                    # 系统内存设备（核显/NPU）才传新参数，独显与测试替身的调用形状不变
+                    sys_kw = {"node_id": node_id, "system_memory": True} if is_system_memory_device(g) else {}
                     if force:
                         # 强制预留：跳过容量校验直接记账（超额由用户承担，与 restart force 同口径）
-                        await self.ledger.force_reserve(deployment_id, g.uuid, reserve_gb)
+                        await self.ledger.force_reserve(deployment_id, g.uuid, reserve_gb, **sys_kw)
                     else:
-                        ok = await self.ledger.reserve(deployment_id, g.uuid, reserve_gb, capacity_gb)
+                        ok = await self.ledger.reserve(deployment_id, g.uuid, reserve_gb, capacity_gb, **sys_kw)
                         if not ok:
                             raise LLMPodValidationError(
                                 f"显存预留失败 gpu={g.uuid} "

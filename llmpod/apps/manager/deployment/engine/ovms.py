@@ -20,6 +20,7 @@ from llmpod.apps.manager.deployment.engine.base import (
     ParamSuggestion,
     StartArgs,
     intel_device_config,
+    intel_npu_device_config,
     merge_start_args,
 )
 from llmpod.apps.manager.deployment.command import command_argv
@@ -103,7 +104,9 @@ class OvmsAdapter(EngineAdapter):
             "其它 GGUF 请先导出 OpenVINO IR，或改用 llama.cpp"
         ),
     }
-    supported_gpu_archs: ClassVar[list[str]] = ["level_zero"]
+    supported_gpu_archs: ClassVar[list[str]] = ["level_zero", "npu"]
+    # GGUF frontend 走 GPU 计算；NPU 后端只接 OpenVINO IR，别让 GGUF 模型把 NPU 算成可用卡。
+    arch_formats: ClassVar[dict[str, list[str]]] = {"npu": ["openvino"]}
     # OVMS 2026.5 起 VLM 走同一条 text_generation 管道（OpenAI chat/completions 收
     # image_url / video），分类上就是 multimodal，声明 LLM 单类别会把 VLM 判成不支持。
     # 注意：这里放开的是「引擎能力」，模型本身还得是 OVMS 能加载的 IR（或白名单 GGUF）。
@@ -115,7 +118,10 @@ class OvmsAdapter(EngineAdapter):
     supports_multinode = False
     tp_splits_by_heads = False
     supported_features: ClassVar[list[str]] = ["speculative"]
-    single_node_arch_labels: ClassVar[dict[str, str]] = {"level_zero": "Intel Arc (Level Zero)"}
+    single_node_arch_labels: ClassVar[dict[str, str]] = {
+        "level_zero": "Intel Arc (Level Zero)",
+        "npu": "Intel NPU (AI Boost)",
+    }
     deployable = True
     protected_flags: ClassVar[list[str]] = [
         "--model_name", "--model_path", "--model_repository_path",
@@ -138,20 +144,32 @@ class OvmsAdapter(EngineAdapter):
 
     @classmethod
     def build_device_config(cls, instance: InstanceSpec, gpu_arch: str) -> DeviceConfig:
-        """Intel 设备直通折给 ``intel_device_config``（与 llama.cpp 同一条路径）。
+        """Intel 设备直通：GPU 走 render 节点，NPU 走 accel/Level Zero VPU。
 
         设备/挂载口径的实测结论（/dev/dxg + /dev/dri 两个都要、``/usr/lib/wsl`` 必须
         整目录挂）写在 base 里的公共实现，两个引擎共用一份，避免改一处漏一处。
         """
-        if gpu_arch != "level_zero":
-            raise NotImplementedError(f"OVMS 不支持的软件栈：{gpu_arch}")
-        return intel_device_config(instance)
+        if gpu_arch == "level_zero":
+            return intel_device_config(instance)
+        if gpu_arch == "npu":
+            return intel_npu_device_config(instance)
+        raise NotImplementedError(f"OVMS 不支持的软件栈：{gpu_arch}")
 
     @classmethod
     def build_env(cls, instance: InstanceSpec, topology: Topology, engine_config: EngineConfig,
                   health_timeout_s: int = 600) -> dict:
-        """GGUF 导出/服务只使用已挂载模型，禁止 Hugging Face 隐式回源。"""
-        return {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+        """GGUF 导出/服务只使用已挂载模型，禁止 Hugging Face 隐式回源。
+
+        WSL2 的 NPU：guest 里没有 /dev/accel，OpenVINO 靠 Level Zero VPU 找 AI Boost，
+        但 OVMS 镜像的 ldconfig 不含 /usr/lib/wsl/lib。实测必须预载
+        ``libze_intel_npu.so.1``，否则 OpenVINO 只报 CPU/GPU 两个设备。原生 Linux 走
+        /dev/accel（render_nodes 非空），不需要也不该预载 WSL 库。
+        """
+        env = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+        if str(getattr(instance, "gpu_arch", "") or "").lower() == "npu" and not (instance.render_nodes or []):
+            env["LD_LIBRARY_PATH"] = "/usr/lib/wsl/lib"
+            env["LD_PRELOAD"] = "/usr/lib/wsl/lib/libze_intel_npu.so.1"
+        return env
 
     @classmethod
     def health_check(cls) -> tuple[str, Callable[[Any], bool]]:
@@ -170,6 +188,15 @@ class OvmsAdapter(EngineAdapter):
         except Exception:  # 解析失败交给父类按 shell 形态处理
             return super().command_run_argv(rendered, arch)
         model_path = str(parsed.flags.get("--model_path") or "")
+        target = str(parsed.flags.get("--target_device") or "").upper()
+        if str(arch).lower() == "npu" or target == "NPU":
+            if model_path.lower().endswith(".gguf") or "--source_model" in parsed.flags:
+                raise LLMPodValidationError(
+                    "Intel NPU 只支持 OpenVINO IR，不能部署 GGUF / --source_model 模型。"
+                    "请把权重导出为 IR 后再提交"
+                )
+            if target and target != "NPU":
+                raise LLMPodValidationError(f"NPU 部署的 --target_device 必须是 NPU，收到 {target}")
         if model_path.lower().endswith(".gguf"):
             raise LLMPodValidationError(
                 "OVMS 的 --model_path 只接受 OpenVINO IR 的 .xml（或含 openvino_model.xml 的目录），"
@@ -201,7 +228,17 @@ class OvmsAdapter(EngineAdapter):
         port = int(instance.port or self.default_port)
         served = instance.served_model_name or PurePosixPath(instance.model_path).name
         gguf = str(instance.model_path).lower().endswith(".gguf")
-        args = ["--model_name", str(served), "--target_device", "GPU", "--rest_port", str(port)]
+        # NPU 只吃 OpenVINO IR，且 target_device 必须是 NPU；OVMS 的 GGUF frontend
+        # 不接 NPU 插件，所以 NPU + GGUF 在提交参数和命令模板两处都直接拦。
+        arch = str(getattr(instance, "gpu_arch", "") or "").lower()
+        npu = arch == "npu"
+        if npu and gguf:
+            raise LLMPodValidationError(
+                "Intel NPU（AI Boost）只能通过 OpenVINO IR 部署（--target_device NPU），"
+                "不支持 GGUF 权重。请先把模型导出为 IR，或改用 llama.cpp 引擎"
+            )
+        target = "NPU" if npu else "GPU"
+        args = ["--model_name", str(served), "--target_device", target, "--rest_port", str(port)]
         if gguf:
             params = engine_params or {}
             source = _source_model(params)

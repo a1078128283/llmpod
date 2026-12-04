@@ -304,3 +304,31 @@ describe('node-list useStore', () => {
     expect(gpuStatusMap.stale).toEqual({ label: '心跳过期', type: 'warning' })
   })
 })
+
+describe('node-list NPU 展示口径', () => {
+  it('gpuSummary:NPU 按 arch 判共享显存,混插按型号分组', () => {
+    const npu = {
+      name: 'Intel(R) AI Boost',
+      arch: 'npu',
+      total_vram_gb: 0,
+      driver_version: null,
+      spec: { soc_model: 'AI-Boost|dev=0xB03E|eu=6' },
+    }
+    const summary = gpuSummary([npu] as Parameters<typeof gpuSummary>[0])
+    expect(summary.shared).toBe(true)
+    expect(summary.vram).toBe('0GB（共享）')
+
+    const igpu = {
+      name: 'Intel Arc B390', arch: 'level_zero', total_vram_gb: 25.36, driver_version: '25.18',
+      spec: { soc_model: 'Xe3|igpu=1', render_node: '/dev/dxg' },
+    }
+    const mixed = gpuSummary([igpu, npu] as Parameters<typeof gpuSummary>[0])
+    expect(mixed.label).toBe('Intel Arc B390 × 1、Intel(R) AI Boost × 1')
+    expect(mixed.vram).toBe('25.36GB（共享） / 0GB（共享）')
+  })
+
+  it('lacksLiveGpuMetrics:NPU 也算无实时指标数据源', () => {
+    expect(lacksLiveGpuMetrics([{ arch: 'npu' }] as Parameters<typeof lacksLiveGpuMetrics>[0])).toBe(true)
+    expect(lacksLiveGpuMetrics([{ arch: 'nvidia' }] as Parameters<typeof lacksLiveGpuMetrics>[0])).toBe(false)
+  })
+})

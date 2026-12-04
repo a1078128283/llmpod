@@ -14,6 +14,12 @@ import {
 } from '@/api/node'
 import { listGpus, type GpuData, type GpuRuntime, type GpuStatus } from '@/api/gpu'
 
+/** 无独立显存、共用系统内存的设备（核显 / NPU） */
+function isSharedMemoryArch(arch: string | null | undefined): boolean {
+  const a = (arch ?? '').trim().toLowerCase()
+  return a === 'npu' || a === 'level_zero' || a === 'vulkan'
+}
+
 export type {
   NodeData,
   NodeDeleteData,
@@ -105,7 +111,8 @@ export interface GpuSummary {
  * 没有独立的已用/可用统计,页面上不能当独显那样展示 已用/总量。
  */
 export function isSharedGpu(gpu: GpuData): boolean {
-  return gpu.spec?.soc_model?.includes('igpu=1') ?? false
+  if (gpu.spec?.soc_model?.includes('igpu=1')) return true
+  return isSharedMemoryArch(gpu.arch)
 }
 
 /** WSL2 节点:GPU 走 /dev/dxg 转发,节点只能看到 WSL 虚拟机内存,不是整机物理内存 */
@@ -113,19 +120,27 @@ export function isWslNode(gpus: GpuData[] | undefined): boolean {
   return (gpus ?? []).some((gpu) => gpu.spec?.render_node === '/dev/dxg')
 }
 
-/** 是否缺少实时指标数据源:Intel(Level Zero)采集器只给显存总量,利用率/温度恒 0,不能当真实值 */
+/** 是否缺少实时指标数据源:Intel(Level Zero/NPU)采集器只给显存总量,利用率/温度恒 0,不能当真实值 */
 export function lacksLiveGpuMetrics(gpus: GpuData[] | undefined): boolean {
-  return (gpus ?? []).some((gpu) => gpu.arch === 'level_zero')
+  return (gpus ?? []).some((gpu) => {
+    const a = (gpu.arch ?? '').trim().toLowerCase()
+    return a === 'level_zero' || a === 'npu'
+  })
 }
 
-/** 由节点 GPU 列表推导汇总信息(同型号取首卡) */
+/** 由节点 GPU 列表推导汇总信息(按型号分组,避免把 GPU+NPU 混算成同一型号 × N) */
 export function gpuSummary(gpus: GpuData[]): GpuSummary {
   const first = gpus[0]
   if (!first) return { label: '—', vram: '—', driver: '—', shared: false }
   const shared = isSharedGpu(first)
+  const byName = new Map<string, number>()
+  for (const gpu of gpus) byName.set(gpu.name, (byName.get(gpu.name) ?? 0) + 1)
+  const label = [...byName.entries()].map(([name, n]) => `${name} × ${n}`).join('、')
+  // 混插时显存口径不同（独显 + 系统内存），不把不同口径的数字相加冒充总显存
+  const vrams = [...new Set(gpus.map((g) => `${g.total_vram_gb}GB${isSharedGpu(g) ? '（共享）' : ''}`))]
   return {
-    label: `${first.name} × ${gpus.length}`,
-    vram: shared ? `${first.total_vram_gb}GB（共享）` : `${first.total_vram_gb}GB`,
+    label,
+    vram: vrams.join(' / '),
     driver: first.driver_version ?? '未安装',
     shared,
   }

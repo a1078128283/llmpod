@@ -5,7 +5,7 @@
 
 > 本文的结论只在 **Intel Arc B390 + WSL2 + Ubuntu 24.04 + Windows 驱动
 > `32.0.101.9033`** 这一套环境上验证过，显卡样本仅此一种。其他型号、其他驱动/
-> 运行时版本、原生 Linux 节点均未验证，详见 [README 的「Intel Arc 验证范围」](../../README.md#intel-arc-验证范围)。
+> 运行时版本、原生 Linux 节点均未验证，详见 [README 的「Intel Arc 与 NPU 验证范围」](../../README.md#intel-arc-与-npu-验证范围)。
 
 ## 1. WSL2 前置条件（当前机器的关键项）
 

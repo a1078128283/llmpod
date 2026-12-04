@@ -803,6 +803,17 @@
       "notes": "Intel GPU (Level Zero); native Linux /dev/dri or WSL2 /dev/dxg"
     },
     {
+      "id": "ovms-intel-npu-2026.5.0",
+      "engine": "ovms",
+      "arch": "npu",
+      "gpu_model": ["*"],
+      "engine_version": "2026.5.0",
+      "image": "openvino/model_server:2026.5.0-gpu",
+      "default": true,
+      "params": {"args": ["--batch_size", "1"]},
+      "notes": "Intel NPU (AI Boost) via OpenVINO IR only; -gpu image carries the NPU plugin; WSL2 Level Zero VPU or native Linux /dev/accel/accel0; NPU needs static shapes (--batch_size 1)"
+    },
+    {
       "id": "llamacpp-intel-level-zero",
       "engine": "llamacpp",
       "arch": "level_zero",

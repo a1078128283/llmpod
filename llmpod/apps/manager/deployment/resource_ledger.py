@@ -41,6 +41,11 @@ class ResourceLedger:
         # 记账时同步加减——别处不要直接改上面两个 dict。
         self._gpu_totals: dict[str, float] = {}
         self._ram_totals: dict[str, float] = {}
+        # 系统内存设备（核显 / NPU）的「显存」预留同步记到节点内存维度，避免同一份物理内存
+        # 被显存账本与内存账本各记一遍（GPU 部署只占显存账本，CPU 部署只占内存账本，两者
+        # 各自都能放行，合起来却撑爆节点内存）。key 是 gpu_uuid，值是 (node_id, GB)。
+        self._system_ram_claims: dict[str, dict[str, tuple[str, float]]] = {}
+        self._system_ram_totals: dict[str, float] = {}
         self._guard = asyncio.Lock()
 
     def _add_total(self, totals: dict[str, float], key: str, delta: float) -> None:
@@ -50,6 +55,33 @@ class ResourceLedger:
             totals[key] = left
         else:
             totals.pop(key, None)
+
+    def _system_ram_reserved_on(self, node_id: str) -> float:
+        """某节点上被系统内存设备（核显/NPU）显存预留吃掉的 RAM（O(1)）。"""
+        return self._system_ram_totals.get(node_id, 0.0)
+
+    def _add_system_ram(self, deployment_id: str, gpu_uuid: str, node_id: str, gb: float) -> None:
+        """登记一笔系统内存设备预留（调用方须持有 ``_guard``，同卡累加）。"""
+        claims = self._system_ram_claims.setdefault(deployment_id, {})
+        old_node, old_gb = claims.get(gpu_uuid, (node_id, 0.0))
+        if old_gb > 1e-9:  # 重锚定节点时先冲掉旧节点的分摊
+            self._add_total(self._system_ram_totals, old_node, -old_gb)
+        claims[gpu_uuid] = (node_id, old_gb + gb)
+        self._add_total(self._system_ram_totals, node_id, old_gb + gb)
+
+    def _drop_system_ram(self, deployment_id: str, gpu_uuids: set[str] | None = None) -> None:
+        """撤销系统内存设备预留（调用方须持有 ``_guard``）。
+
+        ``gpu_uuids=None`` 撤该部署全部；否则只撤列出的卡，与 ``release_cards`` 对应。
+        """
+        claims = self._system_ram_claims.get(deployment_id)
+        if not claims:
+            return
+        for uuid in (list(claims) if gpu_uuids is None else [u for u in claims if u in gpu_uuids]):
+            node_id, gb = claims.pop(uuid)
+            self._add_total(self._system_ram_totals, node_id, -gb)
+        if not claims:
+            self._system_ram_claims.pop(deployment_id, None)
 
     # ---- 显存 ----
 
@@ -64,10 +96,16 @@ class ResourceLedger:
         vram_gb: float,
         total_gb: float,
         util: float = DEFAULT_GPU_MEMORY_UTILIZATION,
+        node_id: str | None = None,
+        system_memory: bool = False,
     ) -> bool:
         """预留显存（乐观）。校验 used+req ≤ total*util，成功**累加**记账返回 True。
 
         同一 (部署, 卡) 重复预留会累加（与内存维度同一语义）——调用方重规划前先 ``release``。
+
+        ``system_memory=True`` 表示该卡是核显/NPU（显存即系统内存），须同时传 ``node_id``；
+        这笔预留会在节点内存账本同步扣减，避免与 CPU 部署各记一份同一块物理内存。独显
+        不传这两个参数，行为与改动前完全一致。
         """
         if vram_gb <= 0:
             return True
@@ -87,6 +125,9 @@ class ResourceLedger:
             claims = self._reserved.setdefault(deployment_id, {})
             claims[gpu_uuid] = claims.get(gpu_uuid, 0.0) + vram_gb
             self._add_total(self._gpu_totals, gpu_uuid, vram_gb)
+            if system_memory and node_id:
+                # 显存预留已计入节点内存；同一部署同卡累积时按叠加量登记（与 _reserved 同语义）
+                self._add_system_ram(deployment_id, gpu_uuid, node_id, vram_gb)
             return True
 
     async def force_reserve(
@@ -94,12 +135,14 @@ class ResourceLedger:
         deployment_id: str,
         gpu_uuid: str,
         vram_gb: float,
+        node_id: str | None = None,
+        system_memory: bool = False,
     ) -> None:
         """强制预留显存（不计容量校验，直接记账，同样累加）。
 
         start 端点 force 启动时用：原卡已被别的部署占用、用户显式同意抢占时，仍记账本部署
         预留（ledger 可能超额，由用户承担 OOM 风险）。与 ``reserve`` 同一记账格式，仅跳过
-        ``used+req ≤ cap`` 校验。
+        ``used+req ≤ cap`` 校验；系统内存设备同样同步扣节点内存。
         """
         if vram_gb <= 0:
             return
@@ -107,14 +150,17 @@ class ResourceLedger:
             claims = self._reserved.setdefault(deployment_id, {})
             claims[gpu_uuid] = claims.get(gpu_uuid, 0.0) + vram_gb
             self._add_total(self._gpu_totals, gpu_uuid, vram_gb)
+            if system_memory and node_id:
+                self._add_system_ram(deployment_id, gpu_uuid, node_id, vram_gb)
 
     async def release(self, deployment_id: str) -> None:
-        """释放某部署的全部预留（显存 + 内存；rollback/停止/删除时调）。"""
+        """释放某部署的全部预留（显存 + 内存 + 系统内存设备分摊；rollback/停止/删除时调）。"""
         async with self._guard:
             for gpu_uuid, gb in (self._reserved.pop(deployment_id, None) or {}).items():
                 self._add_total(self._gpu_totals, gpu_uuid, -gb)
             for node_id, gb in (self._ram_reserved.pop(deployment_id, None) or {}).items():
                 self._add_total(self._ram_totals, node_id, -gb)
+            self._drop_system_ram(deployment_id)
 
     async def release_cards(self, deployment_id: str, gpu_uuids) -> None:
         """释放某部署在指定卡上的预留（部分释放：在线缩容删份 / 扩容失败回滚新份）。
@@ -134,6 +180,7 @@ class ResourceLedger:
                     self._add_total(self._gpu_totals, u, -removed)
             if not gpus:
                 self._reserved.pop(deployment_id, None)
+            self._drop_system_ram(deployment_id, uuids)
 
     def get_available(self, gpu_uuid: str, total_gb: float, util: float = DEFAULT_GPU_MEMORY_UTILIZATION) -> float:
         """某 GPU 的账本可用显存 = total*util - 已预留。
@@ -171,14 +218,18 @@ class ResourceLedger:
             return True
         async with self._guard:
             capacity = total_gb * util
-            already = self._ram_reserved_on(node_id)
+            # 核显/NPU 的显存预留也吃这块内存，必须一并计入已用，否则同一份物理内存
+            # 被显存账本与内存账本各放行一次，合起来才 OOM。
+            already = self._ram_reserved_on(node_id) + self._system_ram_reserved_on(node_id)
             if already + ram_gb > capacity + 1e-9:
                 log.warning(
-                    "RAM reserve failed: deployment=%s node=%s need=%.2f used=%.2f cap=%.2f",
+                    "RAM reserve failed: deployment=%s node=%s need=%.2f used=%.2f (ram=%.2f sysdev=%.2f) cap=%.2f",
                     deployment_id[:8],
                     node_id,
                     ram_gb,
                     already,
+                    self._ram_reserved_on(node_id),
+                    self._system_ram_reserved_on(node_id),
                     capacity,
                 )
                 return False
@@ -220,8 +271,15 @@ class ResourceLedger:
                 self._ram_reserved.pop(deployment_id, None)
 
     def get_available_ram(self, node_id: str, total_gb: float, util: float = DEFAULT_RAM_UTILIZATION) -> float:
-        """某节点可用内存 = total*util - 已预留（不含心跳 used，那是节点实况）。"""
-        return max(0.0, total_gb * util - self._ram_reserved_on(node_id))
+        """某节点可用内存 = total*util - 内存预留 - 系统内存设备显存预留。
+
+        核显/NPU 没有独立显存，它们的「显存预留」实际占用系统内存，必须从同一池子里扣，
+        否则 CPU 部署会与 GPU 部署各拿一份、合计超出节点内存。不含心跳 used（那是实况）。
+        """
+        return max(
+            0.0,
+            total_gb * util - self._ram_reserved_on(node_id) - self._system_ram_reserved_on(node_id),
+        )
 
     def get_ram_reserved_for_deployment(self, deployment_id: str) -> dict[str, float]:
         """查某部署的内存预留明细（node_id → GB）。"""
@@ -233,7 +291,11 @@ class ResourceLedger:
         收敛判定用：stop/failed 稳态若仍有残留（如纯 CPU 部署无 assignment 行，
         收敛快路径可能没走到 release），必须落下去释放而不是直接 return。
         """
-        return bool(self._reserved.get(deployment_id) or self._ram_reserved.get(deployment_id))
+        return bool(
+            self._reserved.get(deployment_id)
+            or self._ram_reserved.get(deployment_id)
+            or self._system_ram_claims.get(deployment_id)
+        )
 
     # ---- 重建 ----
 
@@ -253,13 +315,24 @@ class ResourceLedger:
 
         from llmpod.db import get_db_context
         from llmpod.models.deployment_gpu_assignment import DeploymentGpuAssignment
+        from llmpod.models.gpu import Gpu as _Gpu
+        from llmpod.apps.manager.deployment.capacity import is_system_memory_device
 
         async with self._guard:
             self._reserved.clear()
             self._gpu_totals.clear()
+            self._system_ram_claims.clear()
+            self._system_ram_totals.clear()
             async with get_db_context() as db:
-                for a in (await db.execute(_select(DeploymentGpuAssignment))).scalars():
-                    self._reserved.setdefault(a.deployment_id, {})[a.gpu_uuid] = float(a.allocated_vram_gb or 0)
+                assignment_rows = list((await db.execute(_select(DeploymentGpuAssignment))).scalars())
+                # 一张卡是否吃系统内存、属于哪个节点，都在 Gpu 行；一次预取建索引（避免逐卡点查）
+                gpu_rows = {g.uuid: g for g in (await db.execute(_select(_Gpu))).scalars()}
+                for a in assignment_rows:
+                    gb = float(a.allocated_vram_gb or 0)
+                    self._reserved.setdefault(a.deployment_id, {})[a.gpu_uuid] = gb
+                    gpu = gpu_rows.get(a.gpu_uuid)
+                    if gpu is not None and gb > 0 and is_system_memory_device(gpu):
+                        self._add_system_ram(a.deployment_id, a.gpu_uuid, gpu.node_id, gb)
             for gpus in self._reserved.values():
                 for gpu_uuid, gb in gpus.items():
                     self._add_total(self._gpu_totals, gpu_uuid, gb)

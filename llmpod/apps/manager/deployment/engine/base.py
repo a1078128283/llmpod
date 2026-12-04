@@ -151,6 +151,10 @@ class EngineAdapter(ABC):
     # 白名单制，光看 supported_formats 会让用户以为任意 GGUF 都能上，选完点部署才被拒。
     format_notes: dict[str, str] = {}
     supported_gpu_archs: list[str] = []  # 软件栈：nvidia / cann / cpu
+    # 逐架构的权重格式限制：arch → 允许的格式列表。缺省表示该架构吃 supported_formats 全集。
+    # 用于「引擎整体支持某格式，但某个设备后端不支持」的场景——OVMS 的 GGUF frontend 只接
+    # GPU，NPU 后端只能加载 IR。预检的架构并集要读它，否则 GGUF 模型会把 NPU 也算成可用卡。
+    arch_formats: dict[str, list[str]] = {}
     supported_categories: list[str] = []  # llm / embedding / rerank / image / stt / tts（= Model.model_type）
     supported_operations: list[str] = []  # chat.completions / embeddings / ...
     supported_parallel: list[str] = []  # tp / pp / ep
@@ -1066,6 +1070,27 @@ def intel_device_config(instance: InstanceSpec) -> DeviceConfig:
         gpus=None,  # 显式置 None：DeviceConfig 默认 [] 表示「全部 GPU」
         driver_mounts=["/usr/lib/wsl:/usr/lib/wsl:ro"] if "/dev/dxg" in devices else [],
         extra_devices=[f"{node}:{node}:rwm" for node in devices],
+        privileged=True,
+    )
+
+
+def intel_npu_device_config(instance: InstanceSpec) -> DeviceConfig:
+    """Intel NPU（AI Boost）DeviceConfig（OVMS NPU 后端）。
+
+    WSL2 实测 NPU 走 Level Zero 的 VPU 路径：guest 里没有 ``/dev/accel``，``render_node``
+    为空，容器只需整目录挂 ``/usr/lib/wsl`` 让 ``libze_intel_npu.so.1`` 可被 loader 找到
+    （与 GPU 同因：库依赖同级的 ``drivers/``）。原生 Linux 则由 ``intel_vpu`` 内核驱动
+    暴露 ``/dev/accel/accel0``，采集器上报该 render_node，这里按它做设备直通。
+    """
+    nodes = list(dict.fromkeys(instance.render_nodes or []))
+    if nodes and not all(node == "/dev/accel/accel0" for node in nodes):
+        raise LLMPodValidationError(f"NPU 收到非法渲染节点：{nodes}")
+    return DeviceConfig(
+        gpus=None,
+        driver_mounts=["/usr/lib/wsl:/usr/lib/wsl:ro"] if not nodes else [],
+        extra_devices=[f"{node}:{node}:rwm" for node in nodes],
+        # accel0 默认 root:accel 660，容器非 root 用户需要特权或 group_add；
+        # DeploySpec extra=forbid 没有 group_add 字段，沿用 Intel GPU 的 privileged 兜底。
         privileged=True,
     )
 

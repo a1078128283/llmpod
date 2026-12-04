@@ -11,7 +11,9 @@ from types import SimpleNamespace
 
 from llmpod.apps.manager.deployment.capacity import (
     is_shared_memory_total,
+    is_system_memory_device,
     shared_vram_capacity,
+    system_memory_capacity,
     usable_vram_gb,
 )
 from llmpod.apps.manager.deployment.resource_ledger import DEFAULT_GPU_MEMORY_UTILIZATION
@@ -71,3 +73,47 @@ def test_physical_fits_uses_capacity():
     # 心跳已用 2GB → 剩 11.85GB，装不下 12.47GB 的预留
     busy = _gpu(25.36, {"usable_vram_gb": 13.85}, used=2.0)
     assert physical_fits(busy, reserve, 12.0) is False
+
+
+# ---- NPU（无独立显存）容量口径 ----
+
+
+def test_system_memory_capacity_for_npu():
+    """NPU 的 total_vram_gb 恒 0：容量来自节点内存，不再被 min(0,...) 判死。"""
+    # 节点内存 15.39、util 0.9 → 13.85；没有共享堆上限时不打折
+    assert system_memory_capacity(15.39, 0.9) == 13.85
+    # 采集器若也报了 total（例如 8GB），取两者较小者，不放大容量
+    assert system_memory_capacity(15.39, 0.9, 8.0) == 8.0
+    assert system_memory_capacity(15.39, 0.9, 25.36) == 13.85
+    assert system_memory_capacity(None, 0.9) is None
+    assert system_memory_capacity(0.0, 0.9) is None
+
+
+def test_is_system_memory_device_covers_npu_and_igpu():
+    """核显与 NPU 都吃系统内存；独显不是。"""
+    npu = SimpleNamespace(
+        uuid="intel-npu-b03e-0", arch="npu", total_vram_gb=0.0,
+        spec={"soc_model": "AI-Boost|dev=0xB03E|eu=6"},
+        soc_model="AI-Boost|dev=0xB03E|eu=6",
+    )
+    igpu = _gpu(25.36, {"usable_vram_gb": 13.85, "soc_model": _IGPU_SOC})
+    igpu.arch = "level_zero"
+    igpu.soc_model = _IGPU_SOC
+    nv = _gpu(24.0, {})
+    nv.arch = "nvidia"
+    nv.soc_model = None
+    assert is_system_memory_device(npu) is True
+    assert is_system_memory_device(igpu) is True
+    assert is_system_memory_device(nv) is False
+
+
+def test_npu_capacity_through_card_reserve():
+    """NPU 落 spec.usable_vram_gb 后，整卡预留按节点内存折算，不再算出 0。"""
+    npu = SimpleNamespace(
+        uuid="intel-npu-b03e-0", arch="npu", total_vram_gb=0.0,
+        spec={"usable_vram_gb": 13.85, "shared_memory": True},
+        used_vram_gb=0.0,
+    )
+    assert usable_vram_gb(npu) == 13.85
+    assert card_reserve(npu, None) == 13.85 * DEFAULT_GPU_MEMORY_UTILIZATION
+    assert physical_fits(npu, card_reserve(npu, None), 12.0) is True

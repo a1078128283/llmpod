@@ -44,6 +44,7 @@ from llmpod.apps.manager.deployment.scheduler import (
 )
 from llmpod.apps.manager.model_source.inference import WEIGHT_EXTS
 from llmpod.apps.manager.deployment.scheduler.topology import cpu_lane_pins, selection_node_ids, unit_parallel
+from llmpod.apps.manager.deployment.capacity import is_system_memory_device
 from llmpod.apps.manager.deployment.scheduler.gpu import (
     card_reserve,
     group_engines,
@@ -217,10 +218,13 @@ async def _stamp_assigned_instances(
         # 不注入变量，收窄靠设备直通，见 rocm_device_config）。任一卡缺渲染节点就整体
         # 留 None——按卡过滤会让列表悄悄变短、与分配卡数错位，而引擎侧的 fail-closed
         # 正是靠「列表为空」触发；宁可在创建期拒绝，也不静默部署一个少挂设备的实例。
-        if uuids and inst.gpu_arch in {"rocm", "level_zero"} and all(u in pool_by_uuid for u in uuids):
+        if uuids and inst.gpu_arch in {"rocm", "level_zero", "npu"} and all(u in pool_by_uuid for u in uuids):
             cards = [pool_by_uuid[u] for u in uuids]
+            # NPU 在 WSL 下 render_node 为空（走 Level Zero VPU，无 /dev/accel），这是正常的；
+            # 原生 Linux 才有 /dev/accel/accel0。None 不写进 render_nodes，避免设备直通拼出
+            # ":rwm" 的畸形条目。
             if not any(is_missing_render_node(c) for c in cards):
-                inst.render_nodes = [c.render_node for c in cards]
+                inst.render_nodes = [c.render_node for c in cards if c.render_node] or None
     # 多机实例盖章所在节点的网卡名（持有 Node.ip，SOCKET_IFNAME 注入用）：单机不盖（注入
     # 门槛同 nnodes>1，查询也省）；节点未上报（未升级）盖章为 None → 注入回落兜底
     if any(max(1, int(inst.nnodes or 1)) > 1 for inst in instances):
@@ -740,11 +744,13 @@ class DeploymentOrchestrator:
                             f"原卡 {uuid} 实时可用显存不足（需 {reserve_gb:.1f}GB，"
                             f"心跳实况 {usable_vram_gb(g) - used:.1f}GB；可能是平台外进程占用）"
                         )
+                # 系统内存设备才传新参数，独显/测试替身调用形状不变
+                sys_kw = {"node_id": inst.assigned_node, "system_memory": True} if is_system_memory_device(g) else {}
                 if force:
-                    await self.ledger.force_reserve(deployment_id, uuid, reserve_gb)
+                    await self.ledger.force_reserve(deployment_id, uuid, reserve_gb, **sys_kw)
                 else:
                     capacity_gb = usable_vram_gb(g)
-                    ok = await self.ledger.reserve(deployment_id, uuid, reserve_gb, capacity_gb)
+                    ok = await self.ledger.reserve(deployment_id, uuid, reserve_gb, capacity_gb, **sys_kw)
                     if not ok:
                         raise Conflict(
                             f"原卡 {uuid} 显存不足（需 {reserve_gb:.1f}GB，"

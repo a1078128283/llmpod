@@ -5,7 +5,7 @@ import NodeCard from '@/views/node-pool/topology/components/NodeCard.vue'
 import { gpuBrandIcon } from '@/views/node-pool/topology/components/brandIcons'
 import { GPU_STATUS_MAP } from '@/views/node-pool/topology/useStore'
 import type { TopologyGpu } from '@/api/topology'
-import { gpuArchLabel } from '@/api/gpu'
+import { gpuArchLabel, lacksLiveGpuMetrics } from '@/api/gpu'
 import { REPLICA_COLORS, useWizardStore } from '../useStore'
 
 const props = defineProps<NodeProps>()
@@ -97,14 +97,15 @@ const disabledReason = computed(() => {
     <template v-else>
       <div class="flex justify-between">
         <span class="text-secondary">显存</span>
-        <span>
-          <template v-if="gpu.available_vram_gb !== null">
+        <span :title="gpu.shared_memory ? '共享系统内存,没有独立的已用/可用统计' : undefined">
+          <template v-if="gpu.shared_memory">共享 {{ gpu.total_vram_gb }}GB</template>
+          <template v-else-if="gpu.available_vram_gb !== null">
             可用 {{ gpu.available_vram_gb }}/{{ gpu.total_vram_gb }}GB
           </template>
           <template v-else>{{ gpu.total_vram_gb }}GB</template>
         </span>
       </div>
-      <div v-if="gpu.util !== null">
+      <div v-if="gpu.util !== null && !lacksLiveGpuMetrics(gpu.arch)">
         <div class="flex justify-between">
           <span class="text-secondary">利用率</span><span>{{ gpu.util }}%</span>
         </div>

@@ -273,26 +273,36 @@ def assess_engine_support(model_type: str | None, model_format: str | None) -> l
     return out
 
 
-def _supported_archs(engines: list[EngineAssessment]) -> set[str]:
+def _supported_archs(engines: list[EngineAssessment], model_format: str | None = None) -> set[str]:
     """收集「明确支持模型」的引擎所接受的 GPU arch 集合。
 
     ``get_adapter`` 每次新建无状态实例——这里对 supported 引擎各调一次（与 ``assess_engine_support``
     的调用重复），单次构造开销极小（无 ``__init__`` 副作用），不做缓存。
+
+    ``model_format`` 用于过滤逐架构的格式限制（如 OVMS 的 NPU 后端只吃 IR）：引擎整体
+    声明支持 gguf 不代表每张卡都能跑，GGUF 模型不该把 NPU 算进可部署卡池。
     """
     archs: set[str] = set()
     for e in engines:
-        if e.supported is True:
-            archs.update(get_adapter(e.engine).supported_gpu_archs)
+        if e.supported is not True:
+            continue
+        adapter = get_adapter(e.engine)
+        arch_formats = getattr(adapter, "arch_formats", None) or {}
+        archs.update(
+            arch for arch in (adapter.supported_gpu_archs or [])
+            if not (arch in arch_formats and model_format and model_format not in arch_formats[arch])
+        )
     return archs
 
 
 def _deployable_clusters(
-    groups: list[GpuGroupAssessment], engines: list[EngineAssessment], required_gb: float | None
+    groups: list[GpuGroupAssessment], engines: list[EngineAssessment], required_gb: float | None,
+    model_format: str | None = None,
 ) -> list[int]:
     """可部署集群（非 GGUF）：有 can_fit 分组 且 其 arch ∈ 某 supported 引擎的 supported_gpu_archs。"""
     if required_gb is None:
         return []
-    archs = _supported_archs(engines)
+    archs = _supported_archs(engines, model_format)
     if not archs:
         return []
     out: list[int] = []
@@ -741,7 +751,7 @@ async def assess_feasibility(
     else:
         gpu_groups = _assess_groups(await _collect_gpu_resources(db, cluster_id, used_vram=used_vram), required_gb)
         offload_nodes: list[NodeOffloadAssessment] = []
-        dep_clusters = _deployable_clusters(gpu_groups, engines, required_gb)
+        dep_clusters = _deployable_clusters(gpu_groups, engines, required_gb, model_format)
         message = _summarize(gpu_groups, engines, required_gb, dep_clusters)
 
     # 可部署 = 有引擎真能服务该类别 且 本路径解出至少一个集群。两分支同一守卫，收敛成

@@ -139,3 +139,39 @@ class TestRamReserveRelease:
         assert ledger.get_available_ram("node-A", 64.0) == pytest.approx(57.6 - 20.0)
         await ledger.release_ram_nodes("dep2", {"node-A": 20.0})
         assert ledger.get_available_ram("node-A", 64.0) == pytest.approx(57.6)
+
+
+class TestSystemMemoryDeviceAccounting:
+    """核显/NPU 的显存预留须同步扣节点内存，避免与 CPU 部署各记一份。"""
+
+    async def test_system_memory_reserve_deducts_ram(self, ledger):
+        # 16GB 节点，GPU（核显）预留 12GB → 内存账本可用 = 16*0.9 - 12 = 2.4
+        assert await ledger.reserve("dep1", "igpu-0", 12.0, 16.0, node_id="node-1", system_memory=True) is True
+        assert ledger.get_available_ram("node-1", 16.0) == pytest.approx(2.4)
+        # 普通 CPU 部署只能再要 ≤2.4GB
+        assert await ledger.reserve_ram("dep2", "node-1", 2.0, 16.0) is True
+        assert await ledger.reserve_ram("dep3", "node-1", 1.0, 16.0) is False
+
+    async def test_discrete_gpu_reserve_does_not_deduct_ram(self, ledger):
+        """独显行为不变：显存预留不动内存账本。"""
+        await ledger.reserve("dep1", "nv-0", 12.0, 24.0, node_id="node-1", system_memory=False)
+        assert ledger.get_available_ram("node-1", 16.0) == pytest.approx(16.0 * 0.9)
+
+    async def test_release_frees_system_ram(self, ledger):
+        await ledger.reserve("dep1", "npu-0", 10.0, 16.0, node_id="node-1", system_memory=True)
+        assert ledger.get_available_ram("node-1", 16.0) == pytest.approx(4.4)
+        await ledger.release("dep1")
+        assert ledger.get_available_ram("node-1", 16.0) == pytest.approx(14.4)
+        assert ledger.has_reservation("dep1") is False
+
+    async def test_partial_release_cards_frees_system_ram(self, ledger):
+        await ledger.reserve("dep1", "npu-0", 6.0, 16.0, node_id="node-1", system_memory=True)
+        await ledger.reserve("dep1", "npu-1", 4.0, 16.0, node_id="node-1", system_memory=True)
+        assert ledger.get_available_ram("node-1", 16.0) == pytest.approx(4.4)
+        await ledger.release_cards("dep1", {"npu-0"})
+        assert ledger.get_available_ram("node-1", 16.0) == pytest.approx(10.4)
+
+    async def test_force_reserve_system_memory(self, ledger):
+        await ledger.force_reserve("dep1", "npu-0", 20.0, node_id="node-1", system_memory=True)
+        assert ledger.get_available("npu-0", 16.0) == 0.0  # 超额，force 照记
+        assert ledger.get_available_ram("node-1", 16.0) == 0.0

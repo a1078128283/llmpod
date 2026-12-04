@@ -18,6 +18,12 @@ USABLE_VRAM_SPEC_KEY = "usable_vram_gb"
 #: 判定核显的 soc_model 标记（Intel 采集器：``Xe3|xmx=1|...|igpu=1``）
 IGPU_MARKER = "igpu=1"
 
+#: NPU（AI Boost）的架构名：无独立显存，容量同样来自系统内存。
+NPU_ARCH = "npu"
+
+#: spec 标记：这张卡的「显存」来自系统内存，账本需在内存维度同步扣一次，避免双记。
+SHARED_MEMORY_SPEC_KEY = "shared_memory"
+
 
 def is_shared_memory_total(total_vram_gb: float, soc_model: str | None) -> bool:
     """这张卡是否是「显存即系统内存」的核显。
@@ -28,6 +34,24 @@ def is_shared_memory_total(total_vram_gb: float, soc_model: str | None) -> bool:
     if not soc_model:
         return False
     return IGPU_MARKER in soc_model
+
+
+def is_system_memory_device(gpu) -> bool:
+    """这张卡是否「无独立显存、吃系统内存」（核显 iGPU 或 NPU）。
+
+    判据取 ``spec.shared_memory``（写点落库后最权威）或 ``arch=npu`` 或 soc_model 的
+    ``igpu=1``。三个口径并存是为了兼容存量行：老数据的 spec 没有该标记时仍能从
+    arch/soc_model 判定。独显（nvidia/cann/rocm）恒 False。
+    """
+    arch = str(getattr(gpu, "arch", "") or "").lower()
+    if arch == NPU_ARCH:
+        return True
+    spec = getattr(gpu, "spec", None)
+    if isinstance(spec, dict) and spec.get(SHARED_MEMORY_SPEC_KEY) is True:
+        return True
+    return is_shared_memory_total(
+        float(getattr(gpu, "total_vram_gb", 0.0) or 0.0), getattr(gpu, "soc_model", None)
+    )
 
 
 def shared_vram_capacity(
@@ -46,6 +70,25 @@ def shared_vram_capacity(
     if total <= 0 or memory <= 0:
         return None
     return round(min(total, memory * utilization), 2)
+
+
+def system_memory_capacity(
+    node_memory_gb: float | None,
+    utilization: float,
+    total_vram_gb: float = 0.0,
+) -> float | None:
+    """无独立显存设备（NPU）的有效容量：``节点内存 × 利用率上限``。
+
+    NPU 的 ``total_vram_gb`` 上报恒 0（没有独立显存可报），所以不能走
+    :func:`shared_vram_capacity` 的 ``min(total, ...)``（total=0 会判 None）。它的池子
+    就是节点内存本身，但仍有共享堆上限时取两者较小者（兼容把 NPU 也报了 total 的采集器）。
+    """
+    memory = float(node_memory_gb or 0.0)
+    if memory <= 0:
+        return None
+    total = float(total_vram_gb or 0.0)
+    cap = memory * utilization
+    return round(min(cap, total), 2) if total > 0 else round(cap, 2)
 
 
 def usable_vram_gb(gpu) -> float:

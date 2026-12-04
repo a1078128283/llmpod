@@ -257,7 +257,8 @@ const GPU_RULES: BrandRule[] = [
   // Intel Arc / Vulkan(含常见型号与 Xe 架构代号)
   {
     icon: IntelIcon,
-    keywords: ['intel', 'arc', 'b390', 'b580', 'xe2', 'xe3', 'level_zero', 'level zero', 'vulkan'],
+    keywords: ['intel', 'arc', 'b390', 'b580', 'xe2', 'xe3', 'level_zero', 'level zero', 'vulkan',
+      'npu', 'ai boost', 'b03e'],
   },
 ]
 

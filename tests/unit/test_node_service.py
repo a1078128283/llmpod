@@ -393,3 +393,32 @@ async def test_sync_gpus_keeps_total_for_discrete_gpu():
     )
 
     assert "usable_vram_gb" not in db.added[0].spec
+
+
+async def test_sync_gpus_writes_capacity_for_npu():
+    """NPU total=0：容量按节点内存折算并打 shared_memory 标记，供账本扣 RAM。"""
+    from llmpod.services.node_service import sync_gpus
+
+    db = _FakeSession()
+    await sync_gpus(
+        "node-arc",
+        [
+            GpuInfo(
+                uuid="intel-npu-b03e-0",
+                index=1,
+                name="Intel(R) AI Boost",
+                vendor="intel",
+                arch="npu",
+                total_vram_gb=0.0,
+                soc_model="AI-Boost|dev=0xB03E|eu=6",
+            )
+        ],
+        db,
+        node_memory_gb=15.39,
+    )
+
+    gpu = db.added[0]
+    assert gpu.spec["shared_memory"] is True
+    # 15.39 × 0.9 = 13.85
+    assert gpu.spec["usable_vram_gb"] == 13.85
+    assert gpu.spec["soc_model"] == "AI-Boost|dev=0xB03E|eu=6"

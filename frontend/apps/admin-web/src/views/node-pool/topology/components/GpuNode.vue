@@ -4,6 +4,7 @@ import { HardwareChipOutline } from '@vicons/ionicons5'
 import NodeCard from './NodeCard.vue'
 import { gpuBrandIcon } from './brandIcons'
 import { GPU_STATUS_MAP, type GpuNodeData } from '../useStore'
+import { lacksLiveGpuMetrics } from '@/api/gpu'
 
 const props = defineProps<NodeProps>()
 const gpu = computed(() => props.data.record as GpuNodeData)
@@ -16,7 +17,7 @@ const vramPercent = computed(() =>
   gpu.value.memory > 0 ? Math.min(100, Math.round((gpu.value.usedVramGb / gpu.value.memory) * 100)) : 0,
 )
 /** Intel 采集器没有利用率数据源(恒 0),展示 — 而不是 0%,避免误读成「空闲」 */
-const noMetrics = computed(() => gpu.value.arch === 'level_zero')
+const noMetrics = computed(() => lacksLiveGpuMetrics(gpu.value.arch))
 </script>
 
 <template>

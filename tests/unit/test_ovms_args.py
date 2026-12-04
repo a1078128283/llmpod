@@ -109,3 +109,79 @@ def test_health_checks_model_list_not_only_process():
     assert path == "/v1/models"
     assert predicate(type("R", (), {"status_code": 200})())
     assert not predicate(type("R", (), {"status_code": 503})())
+
+
+# ---- Intel NPU（AI Boost）----
+
+
+def test_npu_ir_args_use_target_device_npu():
+    args = OvmsAdapter().generate_start_args(
+        _inst(gpu_arch="npu", render_nodes=None), Topology(tp=1), {},
+    )
+    assert args == ["--model_name", "qwen", "--target_device", "NPU", "--rest_port", "8088",
+                    "--model_path", "/models/qwen/openvino_model.xml"]
+
+
+def test_npu_rejects_gguf_in_start_args():
+    with pytest.raises(LLMPodValidationError, match="NPU"):
+        OvmsAdapter().generate_start_args(
+            _inst(gpu_arch="npu", model_path="/models/qwen/model.gguf"), Topology(tp=1),
+            {"source_model": "Qwen/Qwen2.5-3B-Instruct-GGUF"},
+        )
+
+
+def test_npu_rejects_gguf_in_command_template():
+    rendered = "ovms --model_name qwen --target_device NPU --model_path /models/qwen/model.gguf"
+    with pytest.raises(LLMPodValidationError, match="NPU"):
+        OvmsAdapter().command_run_argv(rendered, "npu")
+
+
+def test_npu_rejects_wrong_target_device_in_template():
+    rendered = "ovms --model_name qwen --target_device GPU --model_path /models/qwen/openvino_model.xml"
+    with pytest.raises(LLMPodValidationError, match="target_device"):
+        OvmsAdapter().command_run_argv(rendered, "npu")
+
+
+def test_npu_wsl_device_mounts_wsl_dir():
+    """WSL2 无 /dev/accel：NPU 走 Level Zero VPU，整目录挂 /usr/lib/wsl。"""
+    device = OvmsAdapter.build_device_config(_inst(gpu_arch="npu", render_nodes=None), "npu")
+    assert device.extra_devices == []
+    assert device.driver_mounts == ["/usr/lib/wsl:/usr/lib/wsl:ro"]
+    assert device.privileged is True
+
+
+def test_npu_native_device_passes_accel():
+    """原生 Linux：采集器上报 /dev/accel/accel0，按它直通。"""
+    device = OvmsAdapter.build_device_config(
+        _inst(gpu_arch="npu", render_nodes=["/dev/accel/accel0"]), "npu",
+    )
+    assert device.extra_devices == ["/dev/accel/accel0:/dev/accel/accel0:rwm"]
+    assert device.driver_mounts == []
+    assert device.privileged is True
+
+
+def test_npu_rejects_non_accel_render_node():
+    with pytest.raises(LLMPodValidationError, match="NPU"):
+        OvmsAdapter.build_device_config(
+            _inst(gpu_arch="npu", render_nodes=["/dev/dri/renderD128"]), "npu",
+        )
+
+
+def test_npu_wsl_env_preloads_npu_driver():
+    """WSL2 的 NPU 需预载 libze_intel_npu.so.1，否则 OpenVINO 只见 CPU/GPU。"""
+    from llmpod.apps.manager.deployment.schemas import EngineConfig
+
+    env = OvmsAdapter.build_env(
+        _inst(gpu_arch="npu", render_nodes=None), Topology(tp=1), EngineConfig(),
+    )
+    assert env["LD_PRELOAD"] == "/usr/lib/wsl/lib/libze_intel_npu.so.1"
+    assert env["LD_LIBRARY_PATH"] == "/usr/lib/wsl/lib"
+
+
+def test_npu_native_env_does_not_preload_wsl_driver():
+    from llmpod.apps.manager.deployment.schemas import EngineConfig
+
+    env = OvmsAdapter.build_env(
+        _inst(gpu_arch="npu", render_nodes=["/dev/accel/accel0"]), Topology(tp=1), EngineConfig(),
+    )
+    assert "LD_PRELOAD" not in env

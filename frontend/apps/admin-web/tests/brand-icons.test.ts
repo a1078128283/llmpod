@@ -85,6 +85,7 @@ describe('brandIcons 拓扑节点品牌图标匹配', () => {
     expect(nameOf(gpuBrandIcon('Intel(R) Arc(TM) B390 GPU'))).toBe('BrandIntel')
     expect(nameOf(gpuBrandIcon('Arc B580'))).toBe('BrandIntel')
     expect(nameOf(gpuBrandIcon('unknown', 'level_zero'))).toBe('BrandIntel')
+    expect(nameOf(gpuBrandIcon('Intel(R) AI Boost', 'npu'))).toBe('BrandIntel')
     expect(nameOf(engineBrandIcon('OpenVINO Model Server'))).toBe('BrandIntel')
   })
 

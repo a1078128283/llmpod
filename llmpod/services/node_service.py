@@ -12,9 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from llmpod.core.exceptions import Conflict, NotFound
 from llmpod.apps.manager.deployment.capacity import (
+    NPU_ARCH,
+    SHARED_MEMORY_SPEC_KEY,
     USABLE_VRAM_SPEC_KEY,
     is_shared_memory_total,
     shared_vram_capacity,
+    system_memory_capacity,
 )
 from llmpod.apps.manager.deployment.constants import DeploymentStatus
 from llmpod.apps.manager.deployment.resource_ledger import DEFAULT_GPU_MEMORY_UTILIZATION
@@ -234,15 +237,23 @@ async def sync_gpus(node_id: str, gpus: list[GpuInfo], db: AsyncSession, node_me
             for key in ("soc_model", "render_node", "hip_index")
             if (value := getattr(gpu_info, key)) not in (None, "")
         }
-        # 核显：显存就是系统内存的一部分，L0 报的是共享堆上限而不是能分配的量。
-        # 落一个折算后的可用容量进 spec（唯一写点），供预检/账本/调度统一取数；
-        # 独显不落该键，读侧回落到 total_vram_gb，口径不变。
-        if is_shared_memory_total(gpu_info.total_vram_gb, gpu_info.soc_model):
+        # 核显/NPU：显存就是系统内存的一部分。L0 对核显报的是共享堆上限、对 NPU 报 0，
+        # 都不是能分配的量。落一个折算后的可用容量进 spec（唯一写点），供预检/账本/调度
+        # 统一取数；同时打 shared_memory 标记，账本在内存维度同步扣一次避免双记。
+        # 独显不落这些键，读侧回落到 total_vram_gb，口径不变。
+        capacity = None
+        if arch == NPU_ARCH:
+            spec[SHARED_MEMORY_SPEC_KEY] = True
+            capacity = system_memory_capacity(
+                node_memory_gb, DEFAULT_GPU_MEMORY_UTILIZATION, gpu_info.total_vram_gb
+            )
+        elif is_shared_memory_total(gpu_info.total_vram_gb, gpu_info.soc_model):
+            spec[SHARED_MEMORY_SPEC_KEY] = True
             capacity = shared_vram_capacity(
                 gpu_info.total_vram_gb, node_memory_gb, DEFAULT_GPU_MEMORY_UTILIZATION
             )
-            if capacity is not None:
-                spec[USABLE_VRAM_SPEC_KEY] = capacity
+        if capacity is not None:
+            spec[USABLE_VRAM_SPEC_KEY] = capacity
 
         existing = existing_by_uuid.get(gpu_uuid)
 

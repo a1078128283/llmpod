@@ -598,3 +598,17 @@ class TestGpuWeightGb:
         assert gpu_weight_gb(175.36, 95.37) == 79.99
         # 表比总权重大（探测异常）→ 下限 0，不给算术塞负数
         assert gpu_weight_gb(10.0, 30.0) == 0.0
+
+
+class TestNpuArchFormatFilter:
+    """OVMS 的 NPU 后端只吃 IR：GGUF 模型不能把 NPU 卡算进可部署集群。"""
+
+    def test_npu_group_deployable_for_ir(self):
+        groups = _assess_groups([_g(1, "npu", 13.85, 0.0)], 10.0)
+        engines = [EngineAssessment(engine="ovms", supported=True, reasons=[])]
+        assert _deployable_clusters(groups, engines, 10.0, "openvino") == [1]
+
+    def test_npu_group_not_deployable_for_gguf(self):
+        groups = _assess_groups([_g(1, "npu", 13.85, 0.0)], 10.0)
+        engines = [EngineAssessment(engine="ovms", supported=True, reasons=[])]
+        assert _deployable_clusters(groups, engines, 10.0, "gguf") == []

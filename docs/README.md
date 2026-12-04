@@ -9,6 +9,7 @@
 | 使用 | [部署指南](usage/deployment.md) | Docker Compose 安装、配置、升级与运维 |
 | 使用 | [API 接入](usage/api.md) | 接口列表、鉴权与调用示例 |
 | 使用 | [Intel Arc Linux 检测](usage/intel-arc-linux.md) | 原生 Linux 内核、运行库、设备权限与节点配置 |
+| 使用 | [Intel NPU 使用说明](usage/intel-npu.md) | AI Boost 采集口径、容量折算、OVMS IR 部署与设备直通 |
 | 开发 | [后端开发指南](development/README.md) | 技术架构、环境搭建、常用命令与项目结构 |
 
 ## 目录约定
@@ -19,7 +20,8 @@ docs/
 ├── usage/                  # 面向使用者：部署、配置、API 接入
 │   ├── deployment.md
 │   ├── api.md
-│   └── intel-arc-linux.md
+│   ├── intel-arc-linux.md
+│   └── intel-npu.md
 └── development/            # 后端环境、架构、开发流程
     └── README.md
 ```

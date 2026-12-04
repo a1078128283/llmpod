@@ -771,6 +771,13 @@ class IntelNpuCollector(GpuCollectorBase):
                     used_vram_gb=0.0,
                     utilization=0.0,
                     sm_clock_mhz=zd.clock_mhz,
+                    # 原生 Linux 的 NPU 走 /dev/accel；WSL2 没有该节点（Level Zero VPU
+                    # 转发），留空。部署侧据此决定挂 accel 设备还是整目录挂 /usr/lib/wsl。
+                    render_node=(
+                        "/dev/accel/accel0"
+                        if not _IS_WINDOWS and Path("/dev/accel/accel0").exists()
+                        else None
+                    ),
                 )
             )
         return out

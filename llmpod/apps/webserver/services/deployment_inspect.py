@@ -292,9 +292,13 @@ def _solve_gpu_archs(c: InspectState) -> list[str]:
     ``level_zero`` 卡被整片过滤掉，报「可用 0.0 GB 显存」——假阴性，而实际上换 OVMS
     就能上卡。此时口径应为「任一能服务该模型的引擎能用到的卡」。
     """
-    if c.request.engine:
-        return _engine_arch_values(c.adapter)
     model_format = str(getattr(c.model.format, "value", c.model.format) or "")
+    if c.request.engine:
+        arch_formats = getattr(c.adapter, "arch_formats", None) or {}
+        return [
+            arch for arch in _engine_arch_values(c.adapter)
+            if not (arch in arch_formats and model_format and model_format not in arch_formats[arch])
+        ]
     model_type = str(getattr(c.model.model_type, "value", c.model.model_type) or "")
     archs: set[str] = set()
     for name in registered_engines():
@@ -309,7 +313,12 @@ def _solve_gpu_archs(c: InspectState) -> list[str]:
         cats = [str(getattr(t, "value", t)) for t in (adapter.supported_categories or [])]
         if cats and model_type and model_type not in cats:
             continue
-        archs.update(_engine_arch_values(adapter))
+        arch_formats = getattr(adapter, "arch_formats", None) or {}
+        archs.update(
+            arch
+            for arch in _engine_arch_values(adapter)
+            if not (arch in arch_formats and model_format and model_format not in arch_formats[arch])
+        )
     # 全落空（格式/类别元数据缺失导致无引擎匹配）时退回推荐引擎口径，保持旧行为
     return sorted(archs) or _engine_arch_values(c.adapter)
 
