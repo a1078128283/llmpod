@@ -7,6 +7,7 @@ import pytest
 from llmpod.apps.manager.deployment.schemas import GpuCandidate, GpuSelector, InstanceSpec, Topology
 from llmpod.apps.manager.deployment.scheduler.topology import expand_standard, validate_topology
 from llmpod.apps.manager.deployment.scheduler.gpu import GpuScheduler, recommend_placement
+from llmpod.apps.manager.deployment.capacity import usable_vram_gb
 from llmpod.apps.manager.deployment.scheduler.rank import RankResolver
 from llmpod.apps.manager.deployment.resource_ledger import ResourceLedger
 from llmpod.apps.webserver.schemas.deployment_inspect import ClusterGpuInfo
@@ -464,6 +465,38 @@ class TestCardFitsPhysicalGate:
         """无实时数据（used_vram_gb=None）按整卡空闲——与账本口径一致，不误拒。"""
         sched = GpuScheduler(ResourceLedger())
         assert sched.card_fits(self._cand(), 9.26)
+
+    def test_npu_candidate_without_spec_has_zero_capacity(self):
+        """回归：调度候选卡不投影 spec 时，NPU（total=0）可用容量算成 0，
+        任何预留都被容量过滤判「显存不足」——实测 Qwen3-Embedding-0.6B
+        指定 intel-npu-b03e-0 部署被拦（LLMPodValidationError 显存不足）。"""
+        sched = GpuScheduler(ResourceLedger())
+        npu = self._cand(uuid="intel-npu-b03e-0", arch="npu", total_vram_gb=0.0, used_vram_gb=0.0)
+        assert usable_vram_gb(npu) == 0.0
+        assert not sched.card_fits(npu, 0.58)
+
+    def test_npu_candidate_with_spec_capacity(self):
+        """spec 投影后：NPU 按 usable_vram_gb（节点内存×0.9=13.85）记账，
+        0.58GB 的 embedding 模型预留能落卡。"""
+        sched = GpuScheduler(ResourceLedger())
+        npu = self._cand(
+            uuid="intel-npu-b03e-0", arch="npu", total_vram_gb=0.0, used_vram_gb=0.0,
+            spec={"usable_vram_gb": 13.85, "shared_memory": True},
+        )
+        assert usable_vram_gb(npu) == 13.85
+        assert sched.card_fits(npu, 0.58)
+
+    def test_igpu_candidate_capacity_uses_usable_not_shared_heap(self):
+        """核显候选卡按 usable（13.85）而非 Level Zero 共享堆（25.36）记账——
+        旧口径会按 25.36×0.9=22.8 预留，账本超记、多部署堆同一卡。"""
+        sched = GpuScheduler(ResourceLedger())
+        igpu = self._cand(
+            uuid="intel-b080-0", arch="level_zero", total_vram_gb=25.36,
+            spec={"usable_vram_gb": 13.85, "shared_memory": True},
+        )
+        assert usable_vram_gb(igpu) == 13.85
+        # 默认整卡预留 = 13.85×0.9 = 12.46 ≤ 13.85，能落
+        assert sched.card_fits(igpu, None)
 
     def test_driver_baseline_does_not_kill_whole_card(self):
         """本底占用不折二次上限：Ascend 常驻 1.81GB，21.02×0.9=18.9 ≤ 19.21 仍可用。

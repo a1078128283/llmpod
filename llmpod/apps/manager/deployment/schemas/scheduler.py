@@ -25,6 +25,11 @@ class GpuCandidate(BaseModel):
     # 心跳实时已用显存（含平台外进程）：容量过滤的「物理可用」闸门用。None = 无实时
     # 数据（节点未上报/心跳未起）——此时乐观按整卡空闲，与账本口径一致。
     used_vram_gb: float | None = None
+    # 扩展槽（从 Gpu.spec 投影）：核显/NPU 的容量口径（usable_vram_gb/shared_memory）
+    # 在这里，`usable_vram_gb()` / `is_system_memory_device()` 都从 spec 读——不投影的话
+    # 调度侧拿到的候选卡没有 spec，NPU（total=0）可用容量会算成 0，任何预留都被
+    # 容量过滤判「显存不足」（实测踩过：Qwen3-Embedding-0.6B 指定 NPU 部署被拦）。
+    spec: dict | None = None
     # 所在节点 CPU 架构（如 x86_64 / aarch64；空 = 节点未上报）。跨机引擎的分片
     # 不得横跨 amd64/arm64——同一实例共用一个镜像 ref、跑同一套分布式通信栈，
     # 混排要到拉镜像或 rendezvous 阶段才暴露。跨机组合与手选校验共用本字段。

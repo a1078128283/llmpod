@@ -138,6 +138,10 @@ async def load_online_gpus(db: AsyncSession) -> list[GpuCandidate]:
             # 扩展槽里的架构专属键（AMD 的渲染节点；其它厂商无该键）。HIP 序号键不再
             # 投影：可见性不注入变量（见 rocm_device_config）
             render_node=(g.spec or {}).get("render_node"),
+            # 扩展槽整体投影：核显/NPU 的容量口径（usable_vram_gb/shared_memory）在
+            # spec 里，调度侧的 card_fits/card_reserve 都从它取数——漏投影会把
+            # NPU 的可用容量算成 0（total=0 且候选卡无 spec）
+            spec=g.spec or None,
             used_vram_gb=used.get(g.uuid),
             cpu_arch=node_archs.get(g.node_id, ""),
         )
