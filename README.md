@@ -185,8 +185,9 @@ python3 -c "import ctypes; print(hex(ctypes.CDLL('libze_loader.so.1').zeInit(1))
 | 部署 | OVMS 可用 `--target_device NPU` 部署 OpenVINO IR（镜像 `openvino/model_server:2026.5.0-gpu`，`-gpu` 标签才带 NPU 插件）；GGUF 会被拦下 |
 | 设备路径 | WSL2 无 `/dev/accel`，走 Level Zero VPU，容器整目录挂 `/usr/lib/wsl` 并预载 `libze_intel_npu.so.1`；原生 Linux 需 `intel_vpu` 内核驱动暴露 `/dev/accel/accel0` 并直通 |
 | 推理实测 | ResNet50-INT8 IR 在 NPU 上加载成功（日志 `Loading model ... with target device: NPU`、`Plugin config for device: NPU`、NPU 编译器库已加载），KServe v2 infer 返回 HTTP 200 / `[1,1000]` FP32；与 GPU 上的同一模型 Top-1 一致（均为 499） |
+| 向量化实测 | OVMS `--task embeddings --target_device NPU` 加载 `OpenVINO/Qwen3-Embedding-0.6B-int8-ov` 成功：`/v3/embeddings` 返回 1024 维归一化向量（相似句 cos 0.80 vs 无关句 0.31）；`bge-m3`（8192 上下文）推理期报 Level Zero host 内存超限——短上下文小模型可用，长上下文不行 |
 | 混部实测 | NPU 与 GPU 两个 OVMS 容器同时运行、各自推理均返回 200，未互相抢占 |
-| 未验证 | 大模型 / LLM 文本生成在 NPU 上的吞吐、其他 NPU 型号、原生 Linux `/dev/accel` 路径 |
+| 未验证 | 大模型 / LLM 文本生成在 NPU 上的吞吐、rerank 任务、其他 NPU 型号、原生 Linux `/dev/accel` 路径 |
 
 > WSL2 下 NPU 的驱动库在 `/usr/lib/wsl/lib/libze_intel_npu.so.1`，容器 ldconfig 不含该目录，采集器会在首次 `zeInit` 前预载它；镜像/运行时版本不同这一步可能失效。
 

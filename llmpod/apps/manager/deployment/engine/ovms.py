@@ -85,6 +85,19 @@ def _ir_model_path(model_path: str) -> str:
     return str(path / "openvino_model.xml")
 
 
+def _ir_model_dir(model_path: str) -> str:
+    """embeddings 任务的 --model_path 形态：模型**目录**（OVMS 限制）。
+
+    实测 `--task embeddings` 只接受目录（LLM 的单模型模式接受 xml 文件路径，两者不同）；
+    GenAI tokenizer/detokenizer IR 与权重 XML 同目录，指向目录即一起解析。
+    """
+    path = PurePosixPath(model_path)
+    directory = path.parent if path.suffix.lower() == ".xml" else path
+    if directory.name == "openvino_model.xml":
+        directory = directory.parent
+    return str(directory)
+
+
 class OvmsAdapter(EngineAdapter):
     """OVMS 适配器：本地 IR + 白名单 GGUF，Intel GPU 单卡。"""
 
@@ -110,8 +123,12 @@ class OvmsAdapter(EngineAdapter):
     # OVMS 2026.5 起 VLM 走同一条 text_generation 管道（OpenAI chat/completions 收
     # image_url / video），分类上就是 multimodal，声明 LLM 单类别会把 VLM 判成不支持。
     # 注意：这里放开的是「引擎能力」，模型本身还得是 OVMS 能加载的 IR（或白名单 GGUF）。
-    supported_categories: ClassVar[list[ModelType]] = [ModelType.LLM, ModelType.MULTIMODAL]
-    supported_operations: ClassVar[list[str]] = ["chat.completions"]
+    supported_categories: ClassVar[list[ModelType]] = [ModelType.LLM, ModelType.MULTIMODAL, ModelType.EMBEDDING]
+    supported_operations: ClassVar[list[str]] = ["chat.completions", "embeddings"]
+    # model_type → OVMS task 词表：embedding 类别走 --task embeddings（OVMS 2025.4+ 支持，
+    # 2026.5 实测 --help 收录）。GGUF frontend 只接 text_generation，embedding + GGUF 在
+    # generate_start_args 里拦。
+    type_to_task: ClassVar[dict[str, str]] = {"embedding": "embeddings"}
     supported_parallel: ClassVar[list[str]] = []
     supported_protocols: ClassVar[list[str]] = ["openai"]
     default_protocol = "openai"
@@ -239,7 +256,16 @@ class OvmsAdapter(EngineAdapter):
             )
         target = "NPU" if npu else "GPU"
         args = ["--model_name", str(served), "--target_device", target, "--rest_port", str(port)]
+        # 类别 → task：instance.task 由编排器按 adapter.task_for(model_type) 落盘
+        # （embedding → "embeddings"）。IR 的 LLM/VLM 不显式传 --task（默认 generative，
+        # 与已真机验证的启动命令保持一致）；embeddings 必须显式声明。
+        embeddings = str(instance.task or "").lower() == "embeddings"
         if gguf:
+            if embeddings:
+                raise LLMPodValidationError(
+                    "OVMS 的 GGUF frontend 只支持 text_generation，不能部署向量化（embedding）模型；"
+                    "请使用 OpenVINO IR 的 embedding 模型"
+                )
             params = engine_params or {}
             source = _source_model(params)
             filename = _engine_param(params, "gguf_filename", "--gguf_filename") or PurePosixPath(instance.model_path).name
@@ -251,5 +277,8 @@ class OvmsAdapter(EngineAdapter):
             if str(params.get("enable_mtp", "false")).lower() in {"1", "true", "yes"}:
                 args += ["--draft_model_path", repository]
         else:
-            args += ["--model_path", _ir_model_path(instance.model_path)]
+            # embeddings 只接受模型目录（见 _ir_model_dir）；LLM/VLM 沿用已验证的 xml 形态
+            args += ["--model_path", _ir_model_dir(instance.model_path) if embeddings else _ir_model_path(instance.model_path)]
+            if embeddings:
+                args += ["--task", "embeddings"]
         return args

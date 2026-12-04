@@ -185,3 +185,57 @@ def test_npu_native_env_does_not_preload_wsl_driver():
         _inst(gpu_arch="npu", render_nodes=["/dev/accel/accel0"]), Topology(tp=1), EngineConfig(),
     )
     assert "LD_PRELOAD" not in env
+
+
+# ---- embedding 类别（OVMS --task embeddings）----
+
+
+def test_embedding_task_mapping():
+    """model_type ↔ task 双向映射同源：编排器 inst.task 据此落盘。"""
+    assert OvmsAdapter.task_for("embedding") == "embeddings"
+    assert OvmsAdapter.category_for_task("embeddings") == "embedding"
+    assert OvmsAdapter.task_for("llm") == "generate"
+    assert "embedding" in [str(c) for c in OvmsAdapter.supported_categories]
+
+
+def test_ir_embedding_args_add_task_embeddings():
+    """embeddings 的 --model_path 是**目录**（OVMS 限制：--task embeddings 只接受目录，
+    与 LLM 单模型模式接受 xml 文件路径不同）。"""
+    args = OvmsAdapter().generate_start_args(
+        _inst(task="embeddings"), Topology(tp=1), {},
+    )
+    assert args[args.index("--task") + 1] == "embeddings"
+    assert args[args.index("--target_device") + 1] == "GPU"
+    assert args[args.index("--model_path") + 1] == "/models/qwen"
+
+
+def test_ir_embedding_xml_path_normalized_to_dir():
+    args = OvmsAdapter().generate_start_args(
+        _inst(task="embeddings", model_path="/models/deep/openvino_model.xml"), Topology(tp=1), {},
+    )
+    assert args[args.index("--model_path") + 1] == "/models/deep"
+    assert "--task" in args
+
+
+def test_npu_embedding_args_target_npu():
+    """NPU + IR embedding 是合法组合：--target_device NPU + --task embeddings。"""
+    args = OvmsAdapter().generate_start_args(
+        _inst(task="embeddings", gpu_arch="npu", render_nodes=None), Topology(tp=1), {},
+    )
+    assert args[args.index("--target_device") + 1] == "NPU"
+    assert args[args.index("--task") + 1] == "embeddings"
+
+
+def test_llm_ir_args_have_no_task_flag():
+    """LLM IR 的启动命令不带 --task（与真机验证过的形态一致，默认 generative）。"""
+    args = OvmsAdapter().generate_start_args(_inst(), Topology(tp=1), {})
+    assert "--task" not in args
+
+
+def test_gguf_embedding_rejected():
+    with pytest.raises(LLMPodValidationError, match="embedding"):
+        OvmsAdapter().generate_start_args(
+            _inst(task="embeddings", model_path="/models/qwen/qwen2.5-3b-q4_k_m.gguf"),
+            Topology(tp=1),
+            {"source_model": "Qwen/Qwen2.5-3B-Instruct-GGUF"},
+        )
